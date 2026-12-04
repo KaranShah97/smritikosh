@@ -9,6 +9,13 @@ heading is renamed to the version and a fresh `Unreleased` opens above it.
 
 ## [Unreleased]
 
+### Added
+
+- `smritikosh install` writes a short agent-instruction block, rendered from the same
+  source as `explore tools`, so an agent knows the index exists and how to use it.
+  `smritikosh uninstall` removes it. This release writes `AGENTS.md`; Cursor and Claude
+  follow.
+
 ## [1.0.1] - 2026-11-18
 
 ### Fixed

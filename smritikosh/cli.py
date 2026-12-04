@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import importlib.metadata
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import click
 
+from smritikosh import install
 from smritikosh.adapters.embedder import (
     EmbedderUnavailableError,
     resolve_embedder,
@@ -266,6 +268,71 @@ def search(
         for line in (r.snippet or "").splitlines():
             click.echo(f"    {line}")
         click.echo()
+
+
+# ── smritikosh install / uninstall ──────────────────────────────────────────────
+
+
+_PLATFORMS = sorted(install.WRITERS)
+
+
+def _report(changes: list[install.Change], *, project: bool) -> None:
+    for change in changes:
+        click.echo(f"{change.status}  {change.path}")
+    written = [str(c.path) for c in changes if c.status in ("created", "updated")]
+    if written:
+        click.echo("git add " + " ".join(written))
+    if not project:
+        click.echo(
+            "Files are project-local; machine-global install is not yet supported."
+        )
+
+
+@main.command("install")
+@click.argument("repo_path", default=".", type=click.Path(exists=True, file_okay=False))
+@click.option(
+    "--platform",
+    "platforms",
+    multiple=True,
+    type=click.Choice(_PLATFORMS),
+    help="Platform to write for; defaults to all.",
+)
+@click.option(
+    "--project",
+    is_flag=True,
+    help="Write into the current repository (the default today).",
+)
+def install_agents(repo_path: str, platforms: tuple[str, ...], project: bool) -> None:
+    """Write agent instructions for exploring the index in REPO_PATH."""
+    root = Path(repo_path)
+    block = install.render_instructions()
+    changes = [
+        change
+        for name in (platforms or _PLATFORMS)
+        for change in install.WRITERS[name].write(root, block)
+    ]
+    _report(changes, project=project)
+
+
+@main.command("uninstall")
+@click.argument("repo_path", default=".", type=click.Path(exists=True, file_okay=False))
+@click.option(
+    "--platform",
+    "platforms",
+    multiple=True,
+    type=click.Choice(_PLATFORMS),
+    help="Platform to remove; defaults to all.",
+)
+def uninstall_agents(repo_path: str, platforms: tuple[str, ...]) -> None:
+    """Remove agent instructions written by install from REPO_PATH."""
+    root = Path(repo_path)
+    changes = [
+        change
+        for name in (platforms or _PLATFORMS)
+        for change in install.WRITERS[name].remove(root)
+    ]
+    for change in changes:
+        click.echo(f"{change.status}  {change.path}")
 
 
 if __name__ == "__main__":
