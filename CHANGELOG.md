@@ -13,8 +13,9 @@ heading is renamed to the version and a fresh `Unreleased` opens above it.
 
 - `smritikosh install` writes a short agent-instruction block, rendered from the same
   source as `explore tools`, so an agent knows the index exists and how to use it.
-  `smritikosh uninstall` removes it. This release writes `AGENTS.md`; Cursor and Claude
-  follow.
+  `smritikosh uninstall` removes it. It writes `AGENTS.md`, a Cursor rule at
+  `.cursor/rules/smritikosh.mdc`, and a `CLAUDE.md` block with a Claude skill at
+  `.claude/skills/smritikosh/`.
 
 ## [1.0.1] - 2026-11-18
 

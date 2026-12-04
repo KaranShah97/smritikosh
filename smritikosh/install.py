@@ -157,3 +157,32 @@ class _CursorWriter:
 
 
 register(_CursorWriter())
+
+
+class _ClaudeWriter:
+    name = "claude"
+    skill = Path(".claude/skills/smritikosh/SKILL.md")
+
+    def write(self, root: Path, block: str) -> list[Change]:
+        text = (
+            "---\n"
+            "name: smritikosh\n"
+            "description: Explore this repository with the Smritikosh index. "
+            f"Use when {DEFAULT_DB_PATH} exists in the workspace.\n"
+            "---\n\n"
+            f"{_region(block)}\n"
+        )
+        return [
+            apply_marked_block(root / "CLAUDE.md", block),
+            _write_file(root / self.skill, text),
+        ]
+
+    def remove(self, root: Path) -> list[Change]:
+        skill = root / self.skill
+        changes = [remove_marked_block(root / "CLAUDE.md"), _remove_file(skill)]
+        if skill.parent.is_dir() and not any(skill.parent.iterdir()):
+            skill.parent.rmdir()
+        return changes
+
+
+register(_ClaudeWriter())
