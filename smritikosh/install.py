@@ -118,3 +118,42 @@ class _AgentsWriter:
 
 
 register(_AgentsWriter())
+
+
+def _write_file(path: Path, text: str) -> Change:
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return Change(path, "created")
+    if path.read_text() == text:
+        return Change(path, "unchanged")
+    path.write_text(text)
+    return Change(path, "updated")
+
+
+def _remove_file(path: Path) -> Change:
+    if not path.exists():
+        return Change(path, "unchanged")
+    path.unlink()
+    return Change(path, "removed")
+
+
+class _CursorWriter:
+    name = "cursor"
+    rule = Path(".cursor/rules/smritikosh.mdc")
+
+    def write(self, root: Path, block: str) -> list[Change]:
+        text = (
+            "---\n"
+            "description: Explore this repository with the Smritikosh index\n"
+            "alwaysApply: true\n"
+            "---\n\n"
+            f"{_region(block)}\n"
+        )
+        return [_write_file(root / self.rule, text)]
+
+    def remove(self, root: Path) -> list[Change]:
+        return [_remove_file(root / self.rule)]
+
+
+register(_CursorWriter())
