@@ -304,12 +304,7 @@ def _run(
     type=click.Choice(_PLATFORMS),
     help="Platform to write for; defaults to all.",
 )
-@click.option(
-    "--project",
-    is_flag=True,
-    help="Write into the current repository (the default today).",
-)
-def install_agents(repo_path: str, platforms: tuple[str, ...], project: bool) -> None:
+def install_agents(repo_path: str, platforms: tuple[str, ...]) -> None:
     """Write agent instructions for exploring the index in REPO_PATH."""
     root = Path(repo_path)
     block = install.render_instructions()
@@ -317,10 +312,6 @@ def install_agents(repo_path: str, platforms: tuple[str, ...], project: bool) ->
     written = [str(c.path) for c in changes if c.status in ("created", "updated")]
     if written:
         click.echo("git add " + " ".join(written))
-    if not project:
-        click.echo(
-            "Files are project-local; machine-global install is not yet supported."
-        )
 
 
 @main.command("uninstall")
