@@ -50,6 +50,13 @@ def _region(block: str) -> str:
     return f"{START}\n{block.strip()}\n{END}"
 
 
+def _markers(path: Path, text: str) -> tuple[int, int]:
+    start, end = text.find(START), text.find(END)
+    if (start == -1) != (end == -1) or end < start:
+        raise ValueError(f"{path} has an unmatched smritikosh marker; fix it by hand.")
+    return start, end
+
+
 def apply_marked_block(path: Path, block: str) -> Change:
     """Insert or update the block between markers, leaving the rest of the file
     untouched. Creates the file when missing; a no-op when already current."""
@@ -59,9 +66,8 @@ def apply_marked_block(path: Path, block: str) -> Change:
         path.write_text(region + "\n")
         return Change(path, "created")
     text = path.read_text()
-    start = text.find(START)
-    end = text.find(END)
-    if start == -1 or end == -1:
+    start, end = _markers(path, text)
+    if start == -1:
         path.write_text(text.rstrip("\n") + "\n\n" + region + "\n")
         return Change(path, "updated")
     if text[start : end + len(END)] == region:
@@ -75,9 +81,8 @@ def remove_marked_block(path: Path) -> Change:
     if not path.exists():
         return Change(path, "unchanged")
     text = path.read_text()
-    start = text.find(START)
-    end = text.find(END)
-    if start == -1 or end == -1:
+    start, end = _markers(path, text)
+    if start == -1:
         return Change(path, "unchanged")
     remaining = (text[:start] + text[end + len(END) :]).strip()
     if not remaining:

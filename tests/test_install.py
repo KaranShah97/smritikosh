@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from smritikosh.cli import main
@@ -115,6 +116,35 @@ def test_should_report_unchanged_when_removing_absent_block(tmp_path: Path) -> N
 
     # Assert
     assert change.status == "unchanged"
+
+
+def test_should_refuse_to_remove_when_the_end_marker_is_missing(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    target = tmp_path / "AGENTS.md"
+    target.write_text(f"{START}\nold\nmy notes\n")
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="marker"):
+        remove_marked_block(target)
+    assert "my notes" in target.read_text()
+
+
+def test_should_stop_install_when_the_end_marker_is_missing(tmp_path: Path) -> None:
+    # Arrange
+    original = f"{START}\nold\nmy notes\n"
+    (tmp_path / "AGENTS.md").write_text(original)
+
+    # Act
+    result = CliRunner().invoke(
+        main, ["install", str(tmp_path), "--platform", "agents"]
+    )
+
+    # Assert
+    assert result.exit_code == 1
+    assert "marker" in result.output
+    assert (tmp_path / "AGENTS.md").read_text() == original
 
 
 def test_should_install_and_uninstall_agents_file(tmp_path: Path) -> None:
