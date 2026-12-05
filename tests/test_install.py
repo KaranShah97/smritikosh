@@ -152,7 +152,9 @@ def test_should_install_and_uninstall_agents_file(tmp_path: Path) -> None:
     runner = CliRunner()
 
     # Act
-    installed = runner.invoke(main, ["install", str(tmp_path), "--platform", "agents"])
+    installed = runner.invoke(
+        main, ["install", str(tmp_path), "--platform", "agents", "--project"]
+    )
     uninstalled = runner.invoke(
         main, ["uninstall", str(tmp_path), "--platform", "agents"]
     )
@@ -162,3 +164,14 @@ def test_should_install_and_uninstall_agents_file(tmp_path: Path) -> None:
     assert "git add" in installed.output
     assert uninstalled.exit_code == 0, uninstalled.output
     assert not (tmp_path / "AGENTS.md").exists()
+
+
+def test_should_note_project_scope_without_the_flag(tmp_path: Path) -> None:
+    # Act
+    result = CliRunner().invoke(
+        main, ["install", str(tmp_path), "--platform", "agents"]
+    )
+
+    # Assert
+    assert result.exit_code == 0, result.output
+    assert "project-local" in result.output
