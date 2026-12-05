@@ -38,16 +38,10 @@ def render_instructions() -> str:
     for step in payload["workflow"]:
         lines.append(f"{step['step']}. {step['action']} — {step['instruction']}")
     lines += ["", "Commands:"]
-    seen: set[str] = set()
-    for tool in payload["tools"]:
-        if tool["name"] in seen:
-            continue
-        seen.add(tool["name"])
-        lines.append(f"- `{tool['usage']}`")
+    lines += [f"- `{tool['usage']}`" for tool in payload["tools"]]
     lines += [
         "",
-        "Cite every claim with a PATH:START-END returned by chunks. Plain grep or "
-        "file reads are fine when no index exists or for non-code files.",
+        "Plain grep or file reads are fine when no index exists or for non-code files.",
     ]
     return "\n".join(lines)
 

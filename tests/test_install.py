@@ -7,6 +7,7 @@ from pathlib import Path
 from click.testing import CliRunner
 
 from smritikosh.cli import main
+from smritikosh.exploration_cli import _tools_payload
 from smritikosh.install import (
     END,
     START,
@@ -26,6 +27,17 @@ def test_should_render_commands_and_citation_rule() -> None:
     assert "smritikosh explore impact" in block
     assert "PATH:START-END" in block
     assert "smritikosh.duckdb" in block
+
+
+def test_should_list_every_command_from_explore_tools() -> None:
+    # Arrange
+    usages = [tool["usage"] for tool in _tools_payload()["tools"]]
+
+    # Act
+    block = render_instructions()
+
+    # Assert
+    assert [usage for usage in usages if usage not in block] == []
 
 
 def test_should_create_file_with_marked_block(tmp_path: Path) -> None:
