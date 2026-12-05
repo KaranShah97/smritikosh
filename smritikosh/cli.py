@@ -20,6 +20,8 @@ from smritikosh.constants import DEFAULT_DB_PATH
 from smritikosh.exploration_cli import explore
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from smritikosh.adapters.storage.duckdb import DuckDBAdapter
     from smritikosh.adapters.vector_store.duckdb import DuckDBVectorStore
     from smritikosh.ports.embedder import Embedder
@@ -276,16 +278,18 @@ def search(
 _PLATFORMS = sorted(install.WRITERS)
 
 
-def _report(changes: list[install.Change], *, project: bool) -> None:
+def _run(
+    platforms: tuple[str, ...],
+    step: Callable[[install.PlatformWriter], list[install.Change]],
+) -> list[install.Change]:
+    changes = [
+        change
+        for name in (platforms or _PLATFORMS)
+        for change in step(install.WRITERS[name])
+    ]
     for change in changes:
         click.echo(f"{change.status}  {change.path}")
-    written = [str(c.path) for c in changes if c.status in ("created", "updated")]
-    if written:
-        click.echo("git add " + " ".join(written))
-    if not project:
-        click.echo(
-            "Files are project-local; machine-global install is not yet supported."
-        )
+    return changes
 
 
 @main.command("install")
@@ -306,12 +310,14 @@ def install_agents(repo_path: str, platforms: tuple[str, ...], project: bool) ->
     """Write agent instructions for exploring the index in REPO_PATH."""
     root = Path(repo_path)
     block = install.render_instructions()
-    changes = [
-        change
-        for name in (platforms or _PLATFORMS)
-        for change in install.WRITERS[name].write(root, block)
-    ]
-    _report(changes, project=project)
+    changes = _run(platforms, lambda writer: writer.write(root, block))
+    written = [str(c.path) for c in changes if c.status in ("created", "updated")]
+    if written:
+        click.echo("git add " + " ".join(written))
+    if not project:
+        click.echo(
+            "Files are project-local; machine-global install is not yet supported."
+        )
 
 
 @main.command("uninstall")
@@ -326,13 +332,7 @@ def install_agents(repo_path: str, platforms: tuple[str, ...], project: bool) ->
 def uninstall_agents(repo_path: str, platforms: tuple[str, ...]) -> None:
     """Remove agent instructions written by install from REPO_PATH."""
     root = Path(repo_path)
-    changes = [
-        change
-        for name in (platforms or _PLATFORMS)
-        for change in install.WRITERS[name].remove(root)
-    ]
-    for change in changes:
-        click.echo(f"{change.status}  {change.path}")
+    _run(platforms, lambda writer: writer.remove(root))
 
 
 if __name__ == "__main__":
