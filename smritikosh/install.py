@@ -99,13 +99,6 @@ class PlatformWriter(Protocol):
     def remove(self, root: Path) -> list[Change]: ...
 
 
-WRITERS: dict[str, PlatformWriter] = {}
-
-
-def register(writer: PlatformWriter) -> None:
-    WRITERS[writer.name] = writer
-
-
 class _AgentsWriter:
     name = "agents"
 
@@ -114,9 +107,6 @@ class _AgentsWriter:
 
     def remove(self, root: Path) -> list[Change]:
         return [remove_marked_block(root / "AGENTS.md")]
-
-
-register(_AgentsWriter())
 
 
 def _write_file(path: Path, text: str) -> Change:
@@ -155,9 +145,6 @@ class _CursorWriter:
         return [_remove_file(root / self.rule)]
 
 
-register(_CursorWriter())
-
-
 class _ClaudeWriter:
     name = "claude"
     skill = Path(".claude/skills/smritikosh/SKILL.md")
@@ -184,4 +171,6 @@ class _ClaudeWriter:
         return changes
 
 
-register(_ClaudeWriter())
+WRITERS: dict[str, PlatformWriter] = {
+    w.name: w for w in (_AgentsWriter(), _CursorWriter(), _ClaudeWriter())
+}
