@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import importlib.metadata
+import shlex
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import click
 
+from smritikosh import install
 from smritikosh.adapters.embedder import (
     EmbedderUnavailableError,
     resolve_embedder,
@@ -18,6 +21,8 @@ from smritikosh.constants import DEFAULT_DB_PATH
 from smritikosh.exploration_cli import explore
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from smritikosh.adapters.storage.duckdb import DuckDBAdapter
     from smritikosh.adapters.vector_store.duckdb import DuckDBVectorStore
     from smritikosh.ports.embedder import Embedder
@@ -266,6 +271,61 @@ def search(
         for line in (r.snippet or "").splitlines():
             click.echo(f"    {line}")
         click.echo()
+
+
+# ── smritikosh install / uninstall ──────────────────────────────────────────────
+
+
+_PLATFORMS = sorted(install.WRITERS)
+
+
+def _run(
+    platforms: tuple[str, ...],
+    step: Callable[[install.PlatformWriter], list[install.Change]],
+) -> list[install.Change]:
+    changes: list[install.Change] = []
+    try:
+        for name in platforms or _PLATFORMS:
+            for change in step(install.WRITERS[name]):
+                click.echo(f"{change.status}  {change.path}")
+                changes.append(change)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    return changes
+
+
+@main.command("install")
+@click.argument("repo_path", default=".", type=click.Path(exists=True, file_okay=False))
+@click.option(
+    "--platform",
+    "platforms",
+    multiple=True,
+    type=click.Choice(_PLATFORMS),
+    help="Platform to write for; defaults to all.",
+)
+def install_agents(repo_path: str, platforms: tuple[str, ...]) -> None:
+    """Write agent instructions for exploring the index in REPO_PATH."""
+    root = Path(repo_path)
+    block = install.render_instructions()
+    changes = _run(platforms, lambda writer: writer.write(root, block))
+    written = [str(c.path) for c in changes if c.status in ("created", "updated")]
+    if written:
+        click.echo(shlex.join(["git", "add", *written]))
+
+
+@main.command("uninstall")
+@click.argument("repo_path", default=".", type=click.Path(exists=True, file_okay=False))
+@click.option(
+    "--platform",
+    "platforms",
+    multiple=True,
+    type=click.Choice(_PLATFORMS),
+    help="Platform to remove; defaults to all.",
+)
+def uninstall_agents(repo_path: str, platforms: tuple[str, ...]) -> None:
+    """Remove agent instructions written by install from REPO_PATH."""
+    root = Path(repo_path)
+    _run(platforms, lambda writer: writer.remove(root))
 
 
 if __name__ == "__main__":
