@@ -47,14 +47,38 @@ class _Embedder(Embedder):
         return [[0.1, 0.2, 0.3, 0.4] for _ in texts]
 
 
-@pytest.fixture()
-def reader(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+JAVA_FILES = {
+    "app/Repo.java": "package app;\n\nclass Repo {\n    void save() {}\n}\n",
+    "app/Service.java": (
+        "package app;\n"
+        "\n"
+        "class Service {\n"
+        "    Repo repo;\n"
+        "    void run() {\n"
+        "        repo.save();\n"
+        "    }\n"
+        "}\n"
+    ),
+    "app/Api.java": (
+        "package app;\n"
+        "\n"
+        "class Api {\n"
+        "    Service service;\n"
+        "    void handle() {\n"
+        "        service.run();\n"
+        "    }\n"
+        "}\n"
+    ),
+}
+
+
+def _reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str]
 ) -> Iterator[DuckDBSourceReader]:
     # build_index leaves the global memo store on the connection closed below.
     monkeypatch.setattr(_memo, "_memo_store", _memo._memo_store)
     repo: Path = tmp_path / "repo"
-    for name, source in FILES.items():
+    for name, source in files.items():
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text(source)
     db_path: str = str(tmp_path / "index.duckdb")
@@ -63,6 +87,20 @@ def reader(
     storage.close()
     with DuckDBSourceReader(db_path) as reader:
         yield reader
+
+
+@pytest.fixture()
+def reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[DuckDBSourceReader]:
+    yield from _reader(tmp_path, monkeypatch, FILES)
+
+
+@pytest.fixture()
+def java_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[DuckDBSourceReader]:
+    yield from _reader(tmp_path, monkeypatch, JAVA_FILES)
 
 
 def test_finds_every_definition_with_a_bare_name(reader: DuckDBSourceReader) -> None:
@@ -131,6 +169,17 @@ def test_counts_same_named_calls_that_resolved_to_nothing(
     reader: DuckDBSourceReader,
 ) -> None:
     assert reader.unresolved_calls("app/util.py:helper") == 1
+
+
+def test_lists_java_callers_and_callees(java_reader: DuckDBSourceReader) -> None:
+    callers = java_reader.impact("app/Repo.java:Repo.save")
+    callees = java_reader.impact("app/Api.java:Api.handle", direction="out", depth=2)
+
+    assert [r.symbol for r in callers] == ["app/Service.java:Service.run"]
+    assert [r.symbol for r in callees] == [
+        "app/Service.java:Service.run",
+        "app/Repo.java:Repo.save",
+    ]
 
 
 def test_asks_for_a_reindex_when_the_graph_is_missing(tmp_path: Path) -> None:
