@@ -105,6 +105,121 @@ def test_should_resolve_methods_called_on_a_new_instance() -> None:
     }
 
 
+def test_should_resolve_a_call_on_a_typed_field() -> None:
+    edges = _edges(
+        {
+            "lib/Repo.java": """
+            package lib;
+
+            class Repo { void save() {} }
+            """,
+            "app/Service.java": """
+            package app;
+
+            import lib.Repo;
+
+            class Service {
+                Repo repo;
+                void run() {
+                    repo.save();
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {("app/Service.java:Service.run", "lib/Repo.java:Repo.save")}
+
+
+def test_should_resolve_a_call_on_a_typed_parameter() -> None:
+    edges = _edges(
+        {
+            "lib/Repo.java": """
+            package lib;
+
+            class Repo { void save() {} }
+            """,
+            "app/Service.java": """
+            package app;
+
+            import lib.Repo;
+
+            class Service {
+                void run(Repo repo) {
+                    repo.save();
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {("app/Service.java:Service.run", "lib/Repo.java:Repo.save")}
+
+
+def test_should_resolve_a_call_on_a_typed_local() -> None:
+    edges = _edges(
+        {
+            "lib/Repo.java": """
+            package lib;
+
+            class Repo {
+                Repo() {}
+                void save() {}
+            }
+            """,
+            "app/Service.java": """
+            package app;
+
+            import lib.Repo;
+
+            class Service {
+                void run() {
+                    Repo repo = new Repo();
+                    repo.save();
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Service.java:Service.run", "lib/Repo.java:Repo.Repo"),
+        ("app/Service.java:Service.run", "lib/Repo.java:Repo.save"),
+    }
+
+
+def test_should_not_guess_a_variable_declared_with_two_types() -> None:
+    edges = _edges(
+        {
+            "lib/Repo.java": """
+            package lib;
+
+            class Repo { void save() {} }
+            """,
+            "lib/Cache.java": """
+            package lib;
+
+            class Cache { void save() {} }
+            """,
+            "app/Service.java": """
+            package app;
+
+            import lib.Repo;
+            import lib.Cache;
+
+            class Service {
+                void run(Repo repo) {}
+                void go(Cache repo) {
+                    repo.save();
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == set()
+
+
 def test_should_resolve_a_static_import() -> None:
     edges = _edges(
         {

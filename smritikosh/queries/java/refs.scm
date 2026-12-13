@@ -34,3 +34,16 @@
 
 (object_creation_expression
   type: (type_identifier) @name) @call
+
+; Typed declarations, so `repo.save()` resolves via the receiver's declared type.
+(field_declaration
+  type: (type_identifier) @type
+  declarator: (variable_declarator name: (identifier) @var))
+
+(local_variable_declaration
+  type: (type_identifier) @type
+  declarator: (variable_declarator name: (identifier) @var))
+
+(formal_parameter
+  type: (type_identifier) @type
+  name: (identifier) @var)

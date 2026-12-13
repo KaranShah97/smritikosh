@@ -43,8 +43,9 @@ def graph_file(
         return [], [], []
 
     symbols, spans = _symbols(parsed.path, captures)
-    calls: list[Call] = []
     imports: list[Import] = []
+    var_types: dict[str, str | None] = {}
+    pending: list[Call] = []
     for _, match in QueryCursor(query).matches(parsed.tree.root_node):
         text = {key: nodes[0].text.decode() for key, nodes in match.items()}
         if "package" in text:
@@ -62,6 +63,12 @@ def graph_file(
                 )
             )
             continue
+        if "var" in text:
+            name, declared = text["var"], text["type"]
+            # A name declared with two different types is ambiguous; drop it (None).
+            seen = var_types.get(name, declared)
+            var_types[name] = declared if seen == declared else None
+            continue
         receiver = text.get("receiver")
         is_python_builtin = parsed.language == "python" and text["name"] in _BUILTINS
         if receiver is None and is_python_builtin:
@@ -70,7 +77,7 @@ def graph_file(
         scope = _innermost(spans, node.start_byte, node.end_byte)
         if scope is None:
             continue
-        calls.append(
+        pending.append(
             Call(
                 path=parsed.path,
                 scope=scope,
@@ -79,7 +86,23 @@ def graph_file(
                 line=node.start_point[0] + 1,
             )
         )
+    calls: list[Call] = []
+    for call in pending:
+        retyped = _retype(call, var_types)
+        if retyped is not None:
+            calls.append(retyped)
     return symbols, calls, imports
+
+
+def _retype(call: Call, var_types: dict[str, str | None]) -> Call | None:
+    """Rewrite a receiver that is a declared variable to its type, so the JVM
+    resolver treats `repo.save()` as `Repo.save()`. Ambiguous variables drop."""
+    if call.receiver not in var_types:
+        return call
+    declared = var_types[call.receiver]
+    if declared is None:
+        return None
+    return Call(call.path, call.scope, declared, call.name, call.line)
 
 
 def _symbols(
