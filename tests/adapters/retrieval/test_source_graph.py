@@ -72,6 +72,29 @@ JAVA_FILES = {
 }
 
 
+KOTLIN_FILES = {
+    "app/Repo.kt": "package app\n\nclass Repo {\n    fun save() {}\n}\n",
+    "app/Service.kt": (
+        "package app\n"
+        "\n"
+        "class Service(private val repo: Repo) {\n"
+        "    fun run() {\n"
+        "        repo.save()\n"
+        "    }\n"
+        "}\n"
+    ),
+    "app/Api.kt": (
+        "package app\n"
+        "\n"
+        "class Api(private val service: Service) {\n"
+        "    fun handle() {\n"
+        "        service.run()\n"
+        "    }\n"
+        "}\n"
+    ),
+}
+
+
 def _reader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str]
 ) -> Iterator[DuckDBSourceReader]:
@@ -101,6 +124,13 @@ def java_reader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[DuckDBSourceReader]:
     yield from _reader(tmp_path, monkeypatch, JAVA_FILES)
+
+
+@pytest.fixture()
+def kotlin_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[DuckDBSourceReader]:
+    yield from _reader(tmp_path, monkeypatch, KOTLIN_FILES)
 
 
 def test_finds_every_definition_with_a_bare_name(reader: DuckDBSourceReader) -> None:
@@ -179,6 +209,17 @@ def test_lists_java_callers_and_callees(java_reader: DuckDBSourceReader) -> None
     assert [r.symbol for r in callees] == [
         "app/Service.java:Service.run",
         "app/Repo.java:Repo.save",
+    ]
+
+
+def test_lists_kotlin_callers_and_callees(kotlin_reader: DuckDBSourceReader) -> None:
+    callers = kotlin_reader.impact("app/Repo.kt:Repo.save")
+    callees = kotlin_reader.impact("app/Api.kt:Api.handle", direction="out", depth=2)
+
+    assert [r.symbol for r in callers] == ["app/Service.kt:Service.run"]
+    assert [r.symbol for r in callees] == [
+        "app/Service.kt:Service.run",
+        "app/Repo.kt:Repo.save",
     ]
 
 

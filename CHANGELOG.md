@@ -11,11 +11,13 @@ heading is renamed to the version and a fresh `Unreleased` opens above it.
 
 ### Added
 
-- `explore impact` now works for Java. A `queries/java/refs.scm` and a per-language
-  resolver turn Java calls and imports into graph edges: calls via `this`, on a typed
-  field, parameter or local, on an imported, same-package or wildcard-imported type, and
-  constructor calls. Interfaces and enums count as resolvable scopes. Python output is
-  unchanged. Re-index a Java repo to pick it up.
+- `explore impact` now works for Java and Kotlin. A `queries/<lang>/refs.scm` and a
+  per-language resolver turn their calls and imports into graph edges: calls via `this`,
+  on a typed field, parameter or local, on an imported, same-package or wildcard-imported
+  type, and constructor calls. Kotlin also resolves top-level functions across a package,
+  `object` members, implicit-`this` member calls, and extension functions by name.
+  Interfaces, enums and objects count as resolvable scopes. Python output is unchanged.
+  Re-index a Java or Kotlin repo to pick it up.
 - `smritikosh install` writes a short agent-instruction block, rendered from the same
   source as `explore tools`, so an agent knows the index exists and how to use it.
   `smritikosh uninstall` removes it. It writes `AGENTS.md`, a Cursor rule at

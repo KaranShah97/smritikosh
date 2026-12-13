@@ -54,11 +54,16 @@ def graph_file(
             )
             continue
         if "import" in text:
+            module, name = text["module"], text.get("name")
+            # Kotlin imports are one flat dotted path (com.lib.Repo); split the
+            # last segment off as the imported name to match Java's module/name shape.
+            if name is None and "." in module:
+                module, _, name = module.rpartition(".")
             imports.append(
                 Import(
                     path=parsed.path,
-                    module=_absolute(text["module"], parsed.path),
-                    name=text.get("name"),
+                    module=_absolute(module, parsed.path),
+                    name=name,
                     alias=text.get("alias"),
                 )
             )
@@ -321,6 +326,8 @@ class _JvmIndex:
         self.package: dict[str, str] = {}
         self.imports: dict[tuple[str, str], str] = {}
         self.wildcards: dict[str, list[str]] = defaultdict(list)
+        # Kotlin top-level and extension functions, resolvable across a package.
+        self.pkg_funcs: dict[tuple[str, str], list[str]] = defaultdict(list)
 
         for i in imports:
             if i.alias == "package":
@@ -337,20 +344,33 @@ class _JvmIndex:
                 self.in_file[(s.path, s.name)].append(s.id)
                 if s.kind == "class":
                     self.type_id[f"{self.package.get(s.path, '')}.{s.name}"] = s.id
+                elif s.kind == "function" and s.path.endswith((".kt", ".kts")):
+                    self.pkg_funcs[(self.package.get(s.path, ""), s.name)].append(s.id)
             else:
                 self.members[(s.parent, s.name)].append(s.id)
 
     def target(self, call: Call) -> str | None:
+        kotlin = call.path.endswith((".kt", ".kts"))
         if call.receiver == "this":
             owner = self.parent.get(call.scope)
             return _one(self.members.get((owner, call.name), [])) if owner else None
         if call.receiver is not None:
             owner = self._type(call.path, call.receiver)
-            return _one(self.members.get((owner, call.name), [])) if owner else None
+            if owner is None:
+                return None
+            hit = _one(self.members.get((owner, call.name), []))
+            # A known type with no such member, in Kotlin, may be an extension call.
+            if hit is None and kotlin:
+                return self._package_func(call.path, call.name)
+            return hit
         owner = self.parent.get(call.scope)
         same_class = _one(self.members.get((owner, call.name), [])) if owner else None
         if same_class is not None:
             return same_class
+        if kotlin:
+            top_level = self._package_func(call.path, call.name)
+            if top_level is not None:
+                return top_level
         local = _one(self.in_file.get((call.path, call.name), []))
         if local is not None:
             return local
@@ -361,6 +381,9 @@ class _JvmIndex:
         if prefix is not None and prefix in self.type_id:
             return _one(self.members.get((self.type_id[prefix], call.name), []))
         return None
+
+    def _package_func(self, path: str, name: str) -> str | None:
+        return _one(self.pkg_funcs.get((self.package.get(path, ""), name), []))
 
     def _type(self, path: str, name: str) -> str | None:
         """The symbol id of the type `name` refers to from `path`, or None."""
