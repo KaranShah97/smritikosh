@@ -45,6 +45,20 @@ def test_should_name_methods_after_their_class() -> None:
     }
 
 
+def test_should_emit_one_symbol_for_an_enum() -> None:
+    symbols, _, _ = _graph(
+        "a.py",
+        """
+        from enum import Enum
+
+        class Color(Enum):
+            RED = 1
+        """,
+    )
+
+    assert [(s.id, s.kind) for s in symbols if s.name == "Color"] == [("a.py:Color", "class")]
+
+
 def test_should_skip_builtins_and_module_level_calls() -> None:
     _, calls, _ = _graph(
         "a.py",

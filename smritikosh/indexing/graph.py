@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 from collections import defaultdict
+from collections.abc import Iterable
 from functools import cache
 from importlib import resources
 
@@ -11,6 +12,7 @@ from tree_sitter import Query, QueryCursor
 from tree_sitter_language_pack import get_language
 
 from smritikosh.engine import sm
+from smritikosh.indexing.strategies.ast import CAPTURE_PRIORITY as _PRIORITY
 from smritikosh.models import Call, Capture, Edge, Import, ParsedFile, Symbol
 
 _KINDS = {
@@ -18,6 +20,8 @@ _KINDS = {
     "definition.class": "class",
     "definition.method": "method",
     "definition.class_init": "method",
+    "definition.interface": "class",
+    "definition.enum": "class",
 }
 _BUILTINS = frozenset(dir(builtins))
 
@@ -76,7 +80,7 @@ def _symbols(
     path: str, captures: list[Capture]
 ) -> tuple[list[Symbol], list[tuple[int, int, str]]]:
     defs = sorted(
-        (c for c in captures if c.capture_name in _KINDS),
+        _one_kind_per_node(c for c in captures if c.capture_name in _KINDS),
         key=lambda c: c.node.start_byte,
     )
     classes: list[tuple[int, int, str]] = []
@@ -108,6 +112,21 @@ def _symbols(
             )
         )
     return symbols, spans
+
+
+def _one_kind_per_node(captures: Iterable[Capture]) -> list[Capture]:
+    """Keep one capture per node when a language tags it twice (an enum is both
+    a class and an enum); the highest-priority capture wins, matching chunking."""
+    best: dict[tuple[int, int], Capture] = {}
+    for capture in captures:
+        node = capture.node
+        key = (node.start_byte, node.end_byte)
+        current = best.get(key)
+        if current is None or _PRIORITY.get(capture.capture_name, 0) > _PRIORITY.get(
+            current.capture_name, 0
+        ):
+            best[key] = capture
+    return list(best.values())
 
 
 def _innermost(spans: list[tuple[int, int, str]], start: int, end: int) -> str | None:
