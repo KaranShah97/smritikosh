@@ -131,6 +131,30 @@ def resolve(
     calls: list[Call],
     imports: list[Import],
 ) -> list[Edge]:
+    return _resolve_python(*_subset((".py",), paths, symbols, calls, imports))
+
+
+def _subset(
+    exts: tuple[str, ...],
+    paths: set[str],
+    symbols: list[Symbol],
+    calls: list[Call],
+    imports: list[Import],
+) -> tuple[set[str], list[Symbol], list[Call], list[Import]]:
+    return (
+        {p for p in paths if p.endswith(exts)},
+        [s for s in symbols if s.path.endswith(exts)],
+        [c for c in calls if c.path.endswith(exts)],
+        [i for i in imports if i.path.endswith(exts)],
+    )
+
+
+def _resolve_python(
+    paths: set[str],
+    symbols: list[Symbol],
+    calls: list[Call],
+    imports: list[Import],
+) -> list[Edge]:
     index = _Index(paths, symbols, imports)
     edges: list[Edge] = []
     for call in calls:
