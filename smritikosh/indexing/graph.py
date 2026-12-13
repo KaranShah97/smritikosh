@@ -47,6 +47,11 @@ def graph_file(
     imports: list[Import] = []
     for _, match in QueryCursor(query).matches(parsed.tree.root_node):
         text = {key: nodes[0].text.decode() for key, nodes in match.items()}
+        if "package" in text:
+            imports.append(
+                Import(parsed.path, module=text["package"], name=None, alias="package")
+            )
+            continue
         if "import" in text:
             imports.append(
                 Import(
@@ -58,7 +63,8 @@ def graph_file(
             )
             continue
         receiver = text.get("receiver")
-        if receiver is None and text["name"] in _BUILTINS:
+        is_python_builtin = parsed.language == "python" and text["name"] in _BUILTINS
+        if receiver is None and is_python_builtin:
             continue
         node = match["call"][0]
         scope = _innermost(spans, node.start_byte, node.end_byte)
@@ -150,7 +156,9 @@ def resolve(
     calls: list[Call],
     imports: list[Import],
 ) -> list[Edge]:
-    return _resolve_python(*_subset((".py",), paths, symbols, calls, imports))
+    return _resolve_python(
+        *_subset((".py",), paths, symbols, calls, imports)
+    ) + _resolve_jvm(*_subset((".java", ".kt", ".kts"), paths, symbols, calls, imports))
 
 
 def _subset(
@@ -265,3 +273,82 @@ def _module_names(path: str, paths: set[str]) -> set[str]:
     while root and "/".join(dirs[:root]) + "/__init__.py" in paths:
         root -= 1
     return {".".join(parts), ".".join(parts[root:])} - {""}
+
+
+def _resolve_jvm(
+    paths: set[str],
+    symbols: list[Symbol],
+    calls: list[Call],
+    imports: list[Import],
+) -> list[Edge]:
+    index = _JvmIndex(symbols, imports)
+    edges: list[Edge] = []
+    for call in calls:
+        target = index.target(call)
+        if target is not None:
+            edges.append(Edge(call.scope, target, call.path, call.line))
+    return edges
+
+
+class _JvmIndex:
+    def __init__(self, symbols: list[Symbol], imports: list[Import]) -> None:
+        self.parent: dict[str, str | None] = {}
+        self.in_file: dict[tuple[str, str], list[str]] = defaultdict(list)
+        self.members: dict[tuple[str, str], list[str]] = defaultdict(list)
+        self.package: dict[str, str] = {}
+        self.imports: dict[tuple[str, str], str] = {}
+        self.wildcards: dict[str, list[str]] = defaultdict(list)
+
+        for i in imports:
+            if i.alias == "package":
+                self.package[i.path] = i.module
+            elif i.name == "*":
+                self.wildcards[i.path].append(i.module)
+            elif i.name is not None:
+                self.imports[(i.path, i.name)] = i.module
+
+        self.type_id: dict[str, str] = {}
+        for s in symbols:
+            self.parent[s.id] = s.parent
+            if s.parent is None:
+                self.in_file[(s.path, s.name)].append(s.id)
+                if s.kind == "class":
+                    self.type_id[f"{self.package.get(s.path, '')}.{s.name}"] = s.id
+            else:
+                self.members[(s.parent, s.name)].append(s.id)
+
+    def target(self, call: Call) -> str | None:
+        if call.receiver == "this":
+            owner = self.parent.get(call.scope)
+            return _one(self.members.get((owner, call.name), [])) if owner else None
+        if call.receiver is not None:
+            owner = self._type(call.path, call.receiver)
+            return _one(self.members.get((owner, call.name), [])) if owner else None
+        owner = self.parent.get(call.scope)
+        same_class = _one(self.members.get((owner, call.name), [])) if owner else None
+        if same_class is not None:
+            return same_class
+        local = _one(self.in_file.get((call.path, call.name), []))
+        if local is not None:
+            return local
+        constructed = self._type(call.path, call.name)
+        if constructed is not None:
+            return _one(self.members.get((constructed, call.name), [])) or constructed
+        prefix = self.imports.get((call.path, call.name))
+        if prefix is not None and prefix in self.type_id:
+            return _one(self.members.get((self.type_id[prefix], call.name), []))
+        return None
+
+    def _type(self, path: str, name: str) -> str | None:
+        """The symbol id of the type `name` refers to from `path`, or None."""
+        imported = self.imports.get((path, name))
+        if imported is not None:
+            return self.type_id.get(f"{imported}.{name}")
+        same_package = f"{self.package.get(path, '')}.{name}"
+        if same_package in self.type_id:
+            return self.type_id[same_package]
+        for pkg in self.wildcards.get(path, []):
+            if f"{pkg}.{name}" in self.type_id:
+                return self.type_id[f"{pkg}.{name}"]
+        local = self.in_file.get((path, name))
+        return local[0] if local and len(local) == 1 else None

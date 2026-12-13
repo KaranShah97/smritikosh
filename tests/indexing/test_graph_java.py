@@ -1,0 +1,238 @@
+from tests.indexing._graph_helpers import graph_edges as _edges
+from tests.indexing._graph_helpers import graph_one as _graph
+
+
+def test_should_name_methods_after_their_class() -> None:
+    symbols, _, _ = _graph(
+        "Repo.java",
+        """
+        package app;
+
+        class Repo {
+            Repo() {}
+            void save() {}
+        }
+        """,
+    )
+
+    assert {(s.id, s.kind, s.parent) for s in symbols} == {
+        ("Repo.java:Repo", "class", None),
+        ("Repo.java:Repo.Repo", "method", "Repo.java:Repo"),
+        ("Repo.java:Repo.save", "method", "Repo.java:Repo"),
+    }
+
+
+def test_should_emit_one_symbol_for_an_enum() -> None:
+    symbols, _, _ = _graph(
+        "Color.java",
+        """
+        package app;
+
+        enum Color { RED, GREEN }
+        """,
+    )
+
+    color = [(s.id, s.kind) for s in symbols if s.name == "Color"]
+    assert color == [("Color.java:Color", "class")]
+
+
+def test_should_treat_an_interface_as_a_class() -> None:
+    symbols, _, _ = _graph(
+        "Store.java",
+        """
+        package app;
+
+        interface Store { void save(); }
+        """,
+    )
+
+    store = [(s.id, s.kind) for s in symbols if s.name == "Store"]
+    assert store == [("Store.java:Store", "class")]
+
+
+def test_should_resolve_self_calls_to_the_enclosing_class() -> None:
+    edges = _edges(
+        {
+            "Cache.java": """
+            package app;
+
+            class Cache {
+                void refresh() {
+                    this.update();
+                    update();
+                }
+                void update() {}
+            }
+
+            class Other {
+                void update() {}
+            }
+            """
+        }
+    )
+
+    assert edges == {("Cache.java:Cache.refresh", "Cache.java:Cache.update")}
+
+
+def test_should_resolve_methods_called_on_a_new_instance() -> None:
+    edges = _edges(
+        {
+            "lib/Repo.java": """
+            package lib;
+
+            class Repo {
+                Repo() {}
+                void save() {}
+            }
+            """,
+            "app/Service.java": """
+            package app;
+
+            import lib.Repo;
+
+            class Service {
+                void run() {
+                    new Repo().save();
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Service.java:Service.run", "lib/Repo.java:Repo.Repo"),
+        ("app/Service.java:Service.run", "lib/Repo.java:Repo.save"),
+    }
+
+
+def test_should_resolve_a_static_import() -> None:
+    edges = _edges(
+        {
+            "lib/Util.java": """
+            package lib;
+
+            class Util {
+                static void help() {}
+            }
+            """,
+            "app/Service.java": """
+            package app;
+
+            import static lib.Util.help;
+
+            class Service {
+                void run() {
+                    help();
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {("app/Service.java:Service.run", "lib/Util.java:Util.help")}
+
+
+def test_should_resolve_a_type_in_the_same_package() -> None:
+    edges = _edges(
+        {
+            "app/Repo.java": """
+            package app;
+
+            class Repo {
+                Repo() {}
+                void save() {}
+            }
+            """,
+            "app/Service.java": """
+            package app;
+
+            class Service {
+                void run() {
+                    new Repo().save();
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Service.java:Service.run", "app/Repo.java:Repo.Repo"),
+        ("app/Service.java:Service.run", "app/Repo.java:Repo.save"),
+    }
+
+
+def test_should_resolve_a_wildcard_import() -> None:
+    edges = _edges(
+        {
+            "lib/Repo.java": """
+            package lib;
+
+            class Repo {
+                Repo() {}
+                void save() {}
+            }
+            """,
+            "app/Service.java": """
+            package app;
+
+            import lib.*;
+
+            class Service {
+                void run() {
+                    new Repo().save();
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Service.java:Service.run", "lib/Repo.java:Repo.Repo"),
+        ("app/Service.java:Service.run", "lib/Repo.java:Repo.save"),
+    }
+
+
+def test_should_not_guess_the_target_of_an_unknown_receiver() -> None:
+    edges = _edges(
+        {
+            "app/Service.java": """
+            package app;
+
+            class Service {
+                void run(Object client) {
+                    client.send();
+                }
+            }
+            """
+        }
+    )
+
+    assert edges == set()
+
+
+def test_should_not_cross_languages() -> None:
+    edges = _edges(
+        {
+            "run.py": """
+            def save(): ...
+
+            def run():
+                save()
+            """,
+            "App.java": """
+            package app;
+
+            class App {
+                void run() {
+                    save();
+                }
+                void save() {}
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("run.py:run", "run.py:save"),
+        ("App.java:App.run", "App.java:App.save"),
+    }
