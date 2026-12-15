@@ -1,6 +1,8 @@
 ; Java calls and imports, for the call graph. Capture names match python/refs.scm
 ; so graph_file stays language-agnostic; @package is handled there for the JVM side.
 
+; ── package and imports ──────────────────────────────────────────────────────
+
 (package_declaration [(identifier) (scoped_identifier)] @package)
 
 (import_declaration
@@ -12,6 +14,8 @@
 (import_declaration
   [(scoped_identifier) (identifier)] @module
   (asterisk) @name) @import
+
+; ── calls ────────────────────────────────────────────────────────────────────
 
 (method_invocation
   name: (identifier) @name
@@ -33,7 +37,9 @@
 (object_creation_expression
   type: (type_identifier) @name) @call
 
-; Typed declarations, so `repo.save()` resolves via the receiver's declared type.
+; ── typed declarations ───────────────────────────────────────────────────────
+; So `repo.save()` resolves via the receiver's declared type.
+
 (field_declaration
   type: (type_identifier) @type
   declarator: (variable_declarator name: (identifier) @var))
