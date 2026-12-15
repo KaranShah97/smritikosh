@@ -1,11 +1,9 @@
 ; Java calls and imports, for the call graph. Capture names match python/refs.scm
 ; so graph_file stays language-agnostic; @package is handled there for the JVM side.
 
-(package_declaration (_) @package) @import
+(package_declaration [(identifier) (scoped_identifier)] @package)
 
 (import_declaration
-  "import"
-  .
   (scoped_identifier
     scope: (_) @module
     name: (identifier) @name)

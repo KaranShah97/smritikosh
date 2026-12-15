@@ -22,6 +22,18 @@ def test_should_name_methods_after_their_class() -> None:
     }
 
 
+def test_should_read_the_package_past_an_annotation() -> None:
+    _, _, imports = _graph(
+        "app/package-info.java",
+        """
+        @Deprecated
+        package com.app;
+        """,
+    )
+
+    assert [(i.module, i.alias) for i in imports] == [("com.app", "package")]
+
+
 def test_should_emit_one_symbol_for_an_enum() -> None:
     symbols, _, _ = _graph(
         "Color.java",
