@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 
@@ -38,6 +38,7 @@ class Symbol:
     start_line: int
     end_line: int
     parent: str | None
+    bases: list[str] = field(default_factory=list)
 
 
 @dataclass

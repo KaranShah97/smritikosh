@@ -13,8 +13,9 @@ heading is renamed to the version and a fresh `Unreleased` opens above it.
 
 - `explore impact` now works for Java and Kotlin. A `queries/<lang>/refs.scm` and a
   per-language resolver turn their calls and imports into graph edges: calls via `this`,
-  on a typed field, parameter or local, on an imported, same-package or wildcard-imported
-  type, and constructor calls. Kotlin also resolves top-level functions across a package,
+  `super`, inherited methods, and on typed fields, parameters and locals scoped to each
+  method or class, plus imported, same-package and wildcard types and constructor calls.
+  Kotlin also resolves top-level functions across a package,
   `object` members, implicit-`this` member calls, and extension functions by name.
   Interfaces, enums and objects count as resolvable scopes. Python output is unchanged.
   Re-index a Java or Kotlin repo to pick it up.

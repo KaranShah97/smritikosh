@@ -200,7 +200,7 @@ def test_should_resolve_a_call_on_a_typed_local() -> None:
     }
 
 
-def test_should_not_guess_a_variable_declared_with_two_types() -> None:
+def test_should_resolve_the_same_parameter_name_in_different_methods() -> None:
     edges = _edges(
         {
             "lib/Repo.java": """
@@ -220,7 +220,9 @@ def test_should_not_guess_a_variable_declared_with_two_types() -> None:
             import lib.Cache;
 
             class Service {
-                void run(Repo repo) {}
+                void run(Repo repo) {
+                    repo.save();
+                }
                 void go(Cache repo) {
                     repo.save();
                 }
@@ -229,7 +231,38 @@ def test_should_not_guess_a_variable_declared_with_two_types() -> None:
         }
     )
 
-    assert edges == set()
+    assert edges == {
+        ("app/Service.java:Service.run", "lib/Repo.java:Repo.save"),
+        ("app/Service.java:Service.go", "lib/Cache.java:Cache.save"),
+    }
+
+
+def test_should_follow_inherited_methods_and_super() -> None:
+    edges = _edges(
+        {
+            "app/Base.java": """
+            package app;
+
+            class Base {
+                void save() {}
+            }
+            """,
+            "app/Sub.java": """
+            package app;
+
+            class Sub extends Base {
+                void run() {
+                    save();
+                    super.save();
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Sub.java:Sub.run", "app/Base.java:Base.save"),
+    }
 
 
 def test_should_resolve_a_static_import() -> None:

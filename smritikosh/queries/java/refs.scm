@@ -30,6 +30,10 @@
   name: (identifier) @name) @call
 
 (method_invocation
+  object: (super) @receiver
+  name: (identifier) @name) @call
+
+(method_invocation
   object: (object_creation_expression
     type: (type_identifier) @receiver)
   name: (identifier) @name) @call

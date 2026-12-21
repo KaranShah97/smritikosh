@@ -73,6 +73,9 @@ class DuckDBAdapter(StorageAdapter):
             """
         )
         self.con.execute(
+            "ALTER TABLE symbols ADD COLUMN IF NOT EXISTS bases TEXT[] DEFAULT []"
+        )
+        self.con.execute(
             """
             CREATE TABLE IF NOT EXISTS calls (
                 path     TEXT NOT NULL,
@@ -241,7 +244,7 @@ class DuckDBAdapter(StorageAdapter):
                 self.con.execute(f"DELETE FROM {table} WHERE path = ?", [path])  # noqa: S608
             if symbols:
                 self.con.executemany(
-                    "INSERT INTO symbols VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO symbols VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     [astuple(s) for s in symbols],
                 )
             if calls:
