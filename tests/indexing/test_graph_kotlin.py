@@ -51,6 +51,47 @@ def test_should_resolve_a_top_level_function_in_the_same_package() -> None:
     assert edges == {("service.kt:run", "util.kt:helper")}
 
 
+def test_should_resolve_imported_and_star_imported_top_level_functions() -> None:
+    edges = _edges(
+        {
+            "app/Repo.kt": """
+            package app
+
+            class Repo
+            """,
+            "utils/helpers.kt": """
+            package utils
+
+            fun helper() {}
+            """,
+            "ext/repos.kt": """
+            package ext
+
+            import app.Repo
+
+            fun Repo.save() {}
+            """,
+            "svc/Service.kt": """
+            package svc
+
+            import app.Repo
+            import utils.helper
+            import ext.*
+
+            fun run(repo: Repo) {
+                helper()
+                repo.save()
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("svc/Service.kt:run", "utils/helpers.kt:helper"),
+        ("svc/Service.kt:run", "ext/repos.kt:save"),
+    }
+
+
 def test_should_resolve_a_member_call_via_implicit_this() -> None:
     edges = _edges(
         {

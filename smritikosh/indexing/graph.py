@@ -578,7 +578,17 @@ class _JvmIndex:
         return None
 
     def _package_func(self, path: str, name: str) -> str | None:
-        return _one(self.pkg_funcs.get((self.package.get(path, ""), name), []))
+        """A Kotlin top-level function: imported by name, else same package or `.*`."""
+        imported = self.imports.get((path, name))
+        packages = (
+            [imported]
+            if imported
+            else [self.package.get(path, ""), *self.wildcards.get(path, [])]
+        )
+        for package in packages:
+            if matches := self.pkg_funcs.get((package, name)):
+                return _one(matches)
+        return None
 
     def _type(self, path: str, name: str) -> str | None:
         """The symbol id of the type `name` refers to from `path`, or None."""
