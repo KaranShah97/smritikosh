@@ -51,12 +51,17 @@
 
 ; ── functions and methods ────────────────────────────────────────────────────
 ; function_declaration serves both, so the two are told apart by position.
+; Enum members sit directly in enum_class_body, after the entries.
 
 (source_file
   (function_declaration
     (simple_identifier) @name) @definition.function)
 
 (class_body
+  (function_declaration
+    (simple_identifier) @name) @definition.method)
+
+(enum_class_body
   (function_declaration
     (simple_identifier) @name) @definition.method)
 
@@ -69,6 +74,12 @@
     (#match? @name "^[A-Z][A-Z0-9_]*$")) @definition.constant)
 
 (class_body
+  (property_declaration
+    (variable_declaration
+      (simple_identifier) @name)
+    (#match? @name "^[A-Z][A-Z0-9_]*$")) @definition.class_constant)
+
+(enum_class_body
   (property_declaration
     (variable_declaration
       (simple_identifier) @name)

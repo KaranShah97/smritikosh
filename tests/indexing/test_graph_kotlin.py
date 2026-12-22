@@ -30,6 +30,32 @@ def test_should_emit_one_symbol_for_an_enum() -> None:
     assert color == [("Color.kt:Color", "class")]
 
 
+def test_should_resolve_a_call_to_an_enum_method() -> None:
+    edges = _edges(
+        {
+            "app/Mti.kt": """
+            package app
+
+            enum class Mti(val code: String) {
+                AUTH("0100"),
+                ADVICE("0120");
+
+                fun isAuth(): Boolean = this == AUTH
+            }
+            """,
+            "app/Log.kt": """
+            package app
+
+            class Log(val mti: Mti) {
+                fun check() = this.mti.isAuth()
+            }
+            """,
+        }
+    )
+
+    assert edges == {("app/Log.kt:Log.check", "app/Mti.kt:Mti.isAuth")}
+
+
 def test_should_resolve_a_top_level_function_in_the_same_package() -> None:
     edges = _edges(
         {
