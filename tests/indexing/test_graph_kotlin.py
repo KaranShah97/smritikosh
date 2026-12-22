@@ -193,6 +193,122 @@ def test_should_resolve_a_kotlin_call_into_a_java_class() -> None:
     assert edges == {("app/Service.kt:Service.run", "lib/Repo.java:Repo.save")}
 
 
+def test_should_follow_a_superclass_and_super_calls() -> None:
+    edges = _edges(
+        {
+            "app/Base.kt": """
+            package app
+
+            open class Base {
+                open fun save() {}
+                fun load() {}
+            }
+            """,
+            "app/Sub.kt": """
+            package app
+
+            class Sub : Base(), java.io.Serializable {
+                override fun save() {
+                    super.save()
+                    load()
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Sub.kt:Sub.save", "app/Base.kt:Base.save"),
+        ("app/Sub.kt:Sub.save", "app/Base.kt:Base.load"),
+    }
+
+
+def test_should_resolve_nullable_this_and_asserted_receivers() -> None:
+    edges = _edges(
+        {
+            "app/Repo.kt": """
+            package app
+
+            class Repo {
+                fun save() {}
+                fun load() {}
+                fun drop() {}
+            }
+            """,
+            "app/Service.kt": """
+            package app
+
+            class Service @Inject constructor(private val repo: Repo) {
+                private var cache: Repo? = null
+                fun run() {
+                    cache?.save()
+                    this.repo.load()
+                    cache!!.drop()
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Service.kt:Service.run", "app/Repo.kt:Repo.save"),
+        ("app/Service.kt:Service.run", "app/Repo.kt:Repo.load"),
+        ("app/Service.kt:Service.run", "app/Repo.kt:Repo.drop"),
+    }
+
+
+def test_should_type_an_untyped_val_from_its_constructor() -> None:
+    edges = _edges(
+        {
+            "app/Repo.kt": """
+            package app
+
+            class Repo { fun save() {} }
+            """,
+            "app/Service.kt": """
+            package app
+
+            class Service {
+                fun run() {
+                    val repo = Repo()
+                    repo.save()
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Service.kt:Service.run", "app/Repo.kt:Repo"),
+        ("app/Service.kt:Service.run", "app/Repo.kt:Repo.save"),
+    }
+
+
+def test_should_resolve_a_companion_object_call() -> None:
+    edges = _edges(
+        {
+            "app/Repo.kt": """
+            package app
+
+            class Repo {
+                companion object {
+                    fun create() {}
+                }
+            }
+            """,
+            "app/Service.kt": """
+            package app
+
+            fun run() {
+                Repo.create()
+            }
+            """,
+        }
+    )
+
+    assert edges == {("app/Service.kt:run", "app/Repo.kt:Repo.create")}
+
+
 def test_should_not_guess_an_ambiguous_top_level_function() -> None:
     edges = _edges(
         {

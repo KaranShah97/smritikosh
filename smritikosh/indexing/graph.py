@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import builtins
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from functools import cache
 from importlib import resources
 
@@ -43,7 +43,6 @@ def graph_file(
     return _graph_file_python(parsed, captures)
 
 
-@sm.tracked
 def _graph_file_python(
     parsed: ParsedFile, captures: list[Capture]
 ) -> tuple[list[Symbol], list[Call], list[Import]]:
@@ -86,7 +85,9 @@ def _graph_file_python(
 
 
 def _symbols(
-    path: str, captures: list[Capture]
+    path: str,
+    captures: list[Capture],
+    bases_of: Callable[[Node], list[str]] | None = None,
 ) -> tuple[list[Symbol], list[tuple[int, int, str]]]:
     defs = sorted(
         _one_kind_per_node(c for c in captures if c.capture_name in _KINDS),
@@ -118,6 +119,7 @@ def _symbols(
                 start_line=node.start_point[0] + 1,
                 end_line=node.end_point[0] + 1,
                 parent=parent,
+                bases=bases_of(node) if bases_of and kind == "class" else [],
             )
         )
     return symbols, spans
@@ -278,89 +280,27 @@ def _module_names(path: str, paths: set[str]) -> set[str]:
     return {".".join(parts), ".".join(parts[root:])} - {""}
 
 
-def _jvm_simple_type(node: Node | None) -> str | None:
-    if node is None:
-        return None
-    if node.type in ("type_identifier", "identifier", "simple_identifier"):
-        text = node.text.decode()
-        return text if text.isidentifier() else None
-    if node.type in ("scoped_type_identifier", "user_type"):
-        for child in node.named_children:
-            if name := _jvm_simple_type(child):
-                return name
-    if node.type == "superclass":
-        if node.named_child_count:
-            return _jvm_simple_type(node.named_children[0])
-        return None
-    return None
+def _jvm_bases(definition: Node) -> list[str]:
+    """Supertypes as written: `extends app.Base<T> implements I`, `: Base(), I`."""
+    types: list[Node] = []
+    for child in definition.named_children:
+        if child.type == "superclass":
+            types.extend(child.named_children)
+        elif child.type in ("super_interfaces", "extends_interfaces"):
+            for type_list in child.named_children:
+                types.extend(type_list.named_children)
+        elif child.type == "delegation_specifier":
+            types.append(child)
+    return [name for name in map(_jvm_type_name, types) if name]
 
 
-def _jvm_bases(definition: Node, language: str) -> list[str]:
-    names: list[str] = []
-    if language == "java":
-        if sup := definition.child_by_field_name("superclass"):
-            if simple := _jvm_simple_type(sup):
-                names.append(simple)
-        if ints := definition.child_by_field_name("super_interfaces"):
-            for child in ints.named_children:
-                if child.type == "type_list":
-                    for entry in child.named_children:
-                        if simple := _jvm_simple_type(entry):
-                            names.append(simple)
-                elif simple := _jvm_simple_type(child):
-                    names.append(simple)
-    elif language == "kotlin":
-        for child in definition.named_children:
-            if child.type != "delegation_specifier":
-                continue
-            for inner in child.named_children:
-                if inner.type in ("user_type", "constructor_invocation"):
-                    if simple := _jvm_simple_type(inner):
-                        names.append(simple)
-    return names
-
-
-@sm.tracked
-def _symbols_jvm(
-    path: str, captures: list[Capture], language: str
-) -> tuple[list[Symbol], list[tuple[int, int, str]]]:
-    defs = sorted(
-        _one_kind_per_node(c for c in captures if c.capture_name in _KINDS),
-        key=lambda c: c.node.start_byte,
-    )
-    classes: list[tuple[int, int, str]] = []
-    spans: list[tuple[int, int, str]] = []
-    qualnames: dict[str, str] = {}
-    symbols: list[Symbol] = []
-    for capture in defs:
-        node = capture.node
-        kind = _KINDS[capture.capture_name]
-        parent = _innermost(classes, node.start_byte, node.end_byte)
-        qualname = f"{qualnames[parent]}.{capture.name}" if parent else capture.name
-        symbol_id = f"{path}:{qualname}"
-        if symbol_id in qualnames:
-            symbol_id = f"{symbol_id}@{node.start_point[0] + 1}"
-        qualnames[symbol_id] = qualname
-        span = (node.start_byte, node.end_byte, symbol_id)
-        spans.append(span)
-        definition = node.child_by_field_name("definition") or node
-        bases: list[str] = []
-        if kind == "class":
-            classes.append(span)
-            bases = _jvm_bases(definition, language)
-        symbols.append(
-            Symbol(
-                id=symbol_id,
-                name=capture.name,
-                kind=kind,
-                path=path,
-                start_line=node.start_point[0] + 1,
-                end_line=node.end_point[0] + 1,
-                parent=parent,
-                bases=bases,
-            )
-        )
-    return symbols, spans
+def _jvm_type_name(node: Node) -> str:
+    """A type's dotted name without generics or constructor arguments."""
+    if node.type == "type_identifier":
+        return node.text.decode()
+    skip = ("type_arguments", "value_arguments", "annotation")
+    parts = [_jvm_type_name(c) for c in node.named_children if c.type not in skip]
+    return ".".join(p for p in parts if p)
 
 
 def _jvm_var_is_field(node: Node) -> bool:
@@ -426,7 +366,6 @@ def _retype_jvm(
     return call
 
 
-@sm.tracked
 def _graph_file_jvm(
     parsed: ParsedFile, captures: list[Capture]
 ) -> tuple[list[Symbol], list[Call], list[Import]]:
@@ -434,7 +373,7 @@ def _graph_file_jvm(
     if query is None:
         return [], [], []
 
-    symbols, spans = _symbols_jvm(parsed.path, captures, parsed.language)
+    symbols, spans = _symbols(parsed.path, captures, _jvm_bases)
     parents = {s.id: s.parent for s in symbols}
     class_ids = {s.id for s in symbols if s.kind == "class"}
     imports: list[Import] = []
@@ -522,15 +461,14 @@ def _resolve_jvm(
 
 class _JvmIndex:
     def __init__(self, symbols: list[Symbol], imports: list[Import]) -> None:
-        self.symbols = {s.id: s for s in symbols}
         self.parent: dict[str, str | None] = {}
         self.in_file: dict[tuple[str, str], list[str]] = defaultdict(list)
         self.members: dict[tuple[str, str], list[str]] = defaultdict(list)
         self.package: dict[str, str] = {}
         self.imports: dict[tuple[str, str], str] = {}
         self.wildcards: dict[str, list[str]] = defaultdict(list)
+        # Kotlin top-level functions by (package, name); they span files.
         self.pkg_funcs: dict[tuple[str, str], list[str]] = defaultdict(list)
-        self.class_ids: set[str] = set()
 
         for i in imports:
             if i.alias == "package":
@@ -546,39 +484,38 @@ class _JvmIndex:
             if s.parent is None:
                 self.in_file[(s.path, s.name)].append(s.id)
                 if s.kind == "class":
-                    self.class_ids.add(s.id)
                     self.type_id[f"{self.package.get(s.path, '')}.{s.name}"] = s.id
                 elif s.kind == "function" and s.path.endswith((".kt", ".kts")):
                     self.pkg_funcs[(self.package.get(s.path, ""), s.name)].append(s.id)
             else:
                 self.members[(s.parent, s.name)].append(s.id)
 
-        self.bases: dict[str, list[str]] = {}
-        for s in symbols:
-            if s.kind != "class":
-                continue
-            resolved: list[str] = []
-            for base_name in s.bases:
-                simple = base_name.split(".")[-1]
-                tid = self._type(s.path, simple)
-                resolved.append(tid or "")
-            self.bases[s.id] = resolved
+        # An unknown supertype keeps a `?Name` marker so lookup stops there.
+        self.bases = {
+            s.id: [self._supertype(s.path, name) or f"?{name}" for name in s.bases]
+            for s in symbols
+            if s.kind == "class"
+        }
         self.orders: dict[str, list[str] | None] = {}
 
+    def _supertype(self, path: str, name: str) -> str | None:
+        if "." in name:
+            return self.type_id.get(name)
+        return self._type(path, name)
+
     def _mro(self, owner: str) -> list[str] | None:
+        """C3 lookup order, or None on a cycle or an inconsistent hierarchy."""
         if owner in self.orders:
             return self.orders[owner]
         self.orders[owner] = None
-        parents = [base or "" for base in self.bases.get(owner, [])]
+        parents = self.bases.get(owner, [])
         sequences: list[list[str]] = []
         for base in parents:
-            if not base:
-                return None
             order = self._mro(base) if base in self.bases else [base]
             if order is None:
                 return None
             sequences.append(order.copy())
-        sequences.append(parents)
+        sequences.append(list(parents))
         result = [owner]
         while any(sequences):
             tails = {item for seq in sequences for item in seq[1:]}
@@ -606,14 +543,10 @@ class _JvmIndex:
 
     def target(self, call: Call) -> str | None:
         kotlin = call.path.endswith((".kt", ".kts"))
-        if call.receiver == "this":
-            owner = self.parent.get(call.scope)
-            return self._method(owner, call.name) if owner else None
-        if call.receiver == "super":
-            owner = self.parent.get(call.scope)
-            return (
-                self._method(owner, call.name, skip_owner=True) if owner else None
-            )
+        owner = call.scope if call.scope in self.bases else self.parent.get(call.scope)
+        if call.receiver in ("this", "super"):
+            skip = call.receiver == "super"
+            return self._method(owner, call.name, skip_owner=skip) if owner else None
         if call.receiver is not None:
             owner = self._type(call.path, call.receiver)
             if owner is None:
@@ -622,11 +555,11 @@ class _JvmIndex:
             if hit is None and kotlin:
                 return self._package_func(call.path, call.name)
             return hit
-        owner = self.parent.get(call.scope)
-        if owner:
+        while owner:
             hit = self._method(owner, call.name)
             if hit:
                 return hit
+            owner = self.parent.get(owner)
         if kotlin:
             top_level = self._package_func(call.path, call.name)
             if top_level is not None:
@@ -648,6 +581,7 @@ class _JvmIndex:
         return _one(self.pkg_funcs.get((self.package.get(path, ""), name), []))
 
     def _type(self, path: str, name: str) -> str | None:
+        """The symbol id of the type `name` refers to from `path`, or None."""
         imported = self.imports.get((path, name))
         if imported is not None:
             return self.type_id.get(f"{imported}.{name}")

@@ -265,6 +265,196 @@ def test_should_follow_inherited_methods_and_super() -> None:
     }
 
 
+def test_should_follow_inheritance_past_an_external_ancestor() -> None:
+    edges = _edges(
+        {
+            "app/Mid.java": """
+            package app;
+
+            class Mid extends HttpServlet { void save() {} }
+            """,
+            "app/Sub.java": """
+            package app;
+
+            class Sub extends Mid implements Serializable, Cloneable {
+                void run() { save(); }
+            }
+            """,
+        }
+    )
+
+    assert edges == {("app/Sub.java:Sub.run", "app/Mid.java:Mid.save")}
+
+
+def test_should_not_look_past_an_external_parent() -> None:
+    edges = _edges(
+        {
+            "app/Sub.java": """
+            package app;
+
+            class Sub extends HttpServlet {
+                void run() { save(); }
+            }
+            """,
+            "app/Other.java": """
+            package app;
+
+            class Other { void save() {} }
+            """,
+        }
+    )
+
+    assert edges == set()
+
+
+def test_should_follow_interface_default_methods() -> None:
+    edges = _edges(
+        {
+            "app/I.java": """
+            package app;
+
+            interface I { default void hello() {} }
+            """,
+            "app/J.java": """
+            package app;
+
+            interface J extends I {}
+            """,
+            "app/A.java": """
+            package app;
+
+            class A implements J, Runnable {
+                void run() { hello(); }
+            }
+            """,
+        }
+    )
+
+    assert edges == {("app/A.java:A.run", "app/I.java:I.hello")}
+
+
+def test_should_read_generic_and_qualified_supertypes() -> None:
+    edges = _edges(
+        {
+            "app/Base.java": """
+            package app;
+
+            class Base<T> { void save() {} }
+            """,
+            "lib/Sub.java": """
+            package lib;
+
+            class Sub extends app.Base<String> {
+                void run() { save(); }
+            }
+            """,
+        }
+    )
+
+    assert edges == {("lib/Sub.java:Sub.run", "app/Base.java:Base.save")}
+
+
+def test_should_resolve_this_fields_generic_fields_and_loop_variables() -> None:
+    edges = _edges(
+        {
+            "app/Repo.java": """
+            package app;
+
+            class Repo<T> { void save() {} void load() {} void drop() {} }
+            """,
+            "app/Service.java": """
+            package app;
+
+            import java.util.List;
+
+            class Service {
+                private final Repo<String> repo;
+                void run(List<Repo> repos) {
+                    this.repo.save();
+                    repo.load();
+                    for (Repo each : repos) {
+                        each.drop();
+                    }
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Service.java:Service.run", "app/Repo.java:Repo.save"),
+        ("app/Service.java:Service.run", "app/Repo.java:Repo.load"),
+        ("app/Service.java:Service.run", "app/Repo.java:Repo.drop"),
+    }
+
+
+def test_should_type_a_var_from_its_constructor() -> None:
+    edges = _edges(
+        {
+            "app/Repo.java": """
+            package app;
+
+            class Repo<T> { void save() {} }
+            """,
+            "app/Service.java": """
+            package app;
+
+            class Service {
+                void run() {
+                    var repo = new Repo<String>();
+                    repo.save();
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Service.java:Service.run", "app/Repo.java:Repo"),
+        ("app/Service.java:Service.run", "app/Repo.java:Repo.save"),
+    }
+
+
+def test_should_resolve_an_outer_class_method_from_a_nested_class() -> None:
+    edges = _edges(
+        {
+            "app/Outer.java": """
+            package app;
+
+            class Outer {
+                void helper() {}
+                class Inner {
+                    void run() { helper(); }
+                }
+            }
+            """
+        }
+    )
+
+    assert edges == {("app/Outer.java:Outer.Inner.run", "app/Outer.java:Outer.helper")}
+
+
+def test_should_not_guess_a_name_declared_with_two_types_in_one_method() -> None:
+    edges = _edges(
+        {
+            "app/Repo.java": "package app;\n\nclass Repo { void save() {} }\n",
+            "app/Cache.java": "package app;\n\nclass Cache { void save() {} }\n",
+            "app/Service.java": """
+            package app;
+
+            class Service {
+                void run() {
+                    { Repo x = null; x.save(); }
+                    { Cache x = null; x.save(); }
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == set()
+
+
 def test_should_resolve_a_static_import() -> None:
     edges = _edges(
         {
