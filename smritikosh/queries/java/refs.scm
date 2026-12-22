@@ -16,32 +16,15 @@
   (asterisk) @name) @import
 
 ; ── calls ────────────────────────────────────────────────────────────────────
+; A receiver may be any expression; graph_file reduces it to a chain such as
+; `this.repo.load(1)` and skips the call when it cannot.
 
 (method_invocation
   name: (identifier) @name
   !object) @call
 
 (method_invocation
-  object: (identifier) @receiver
-  name: (identifier) @name) @call
-
-(method_invocation
-  object: (this) @receiver
-  name: (identifier) @name) @call
-
-(method_invocation
-  object: (super) @receiver
-  name: (identifier) @name) @call
-
-(method_invocation
-  object: (field_access
-    object: (this)
-    field: (identifier) @receiver)
-  name: (identifier) @name) @call
-
-(method_invocation
-  object: (object_creation_expression
-    type: [(type_identifier) @receiver (generic_type (type_identifier) @receiver)])
+  object: (_) @receiver
   name: (identifier) @name) @call
 
 (object_creation_expression
@@ -49,6 +32,7 @@
 
 ; ── typed declarations ───────────────────────────────────────────────────────
 ; So `repo.save()` resolves via the receiver's declared type. `Repo<T>` is `Repo`.
+; A `var` takes its initializer, typed when the call graph is resolved.
 
 (field_declaration
   type: [(type_identifier) @type (generic_type (type_identifier) @type)]
@@ -63,8 +47,7 @@
   type: (type_identifier) @_var
   declarator: (variable_declarator
     name: (identifier) @var
-    value: (object_creation_expression
-      type: [(type_identifier) @type (generic_type (type_identifier) @type)]))
+    value: (_) @value)
   (#eq? @_var "var"))
 
 (formal_parameter

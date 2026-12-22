@@ -17,8 +17,11 @@ heading is renamed to the version and a fresh `Unreleased` opens above it.
   method or class, plus imported, same-package and wildcard types and constructor calls.
   Kotlin also resolves top-level functions across a package,
   `object` members, implicit-`this` member calls, and extension functions by name.
-  Interfaces, enums and objects count as resolvable scopes. Python output is unchanged.
-  Re-index a Java or Kotlin repo to pick it up.
+  Interfaces, enums and objects count as resolvable scopes. Receivers can be chains
+  (`factory.make().save()`, `val repo = factory.make()`) typed by declared return types,
+  fields inherited from another file resolve, and overloads are told apart by argument
+  count. Ambiguous calls stay unresolved. Python output is unchanged.
+  Re-index a Java or Kotlin repo with `--full` to pick it up.
 - `smritikosh install` writes a short agent-instruction block, rendered from the same
   source as `explore tools`, so an agent knows the index exists and how to use it.
   `smritikosh uninstall` removes it. It writes `AGENTS.md`, a Cursor rule at

@@ -20,6 +20,8 @@
   .) @import
 
 ; ── calls ────────────────────────────────────────────────────────────────────
+; A receiver may be any expression; graph_file reduces it to a chain such as
+; `this.repo.load(1)` and skips the call when it cannot.
 
 (call_expression
   (simple_identifier) @name
@@ -27,38 +29,14 @@
 
 (call_expression
   (navigation_expression
-    (simple_identifier) @receiver
-    (navigation_suffix (simple_identifier) @name))
-  (call_suffix)) @call
-
-(call_expression
-  (navigation_expression
-    [(this_expression) (super_expression)] @receiver
-    (navigation_suffix (simple_identifier) @name))
-  (call_suffix)) @call
-
-(call_expression
-  (navigation_expression
-    (navigation_expression
-      (this_expression)
-      (navigation_suffix (simple_identifier) @receiver))
-    (navigation_suffix (simple_identifier) @name))
-  (call_suffix)) @call
-
-(call_expression
-  (navigation_expression
-    (postfix_expression (simple_identifier) @receiver)
-    (navigation_suffix (simple_identifier) @name))
-  (call_suffix)) @call
-
-(call_expression
-  (navigation_expression
-    (call_expression (simple_identifier) @receiver (call_suffix))
+    .
+    (_) @receiver
     (navigation_suffix (simple_identifier) @name))
   (call_suffix)) @call
 
 ; ── typed declarations ───────────────────────────────────────────────────────
 ; So `repo.save()` resolves via the receiver's declared type. `Repo?` is `Repo`.
+; An untyped `val` takes its initializer, typed when the call graph is resolved.
 
 (property_declaration
   (variable_declaration
@@ -68,7 +46,7 @@
 
 (property_declaration
   (variable_declaration (simple_identifier) @var .)
-  (call_expression (simple_identifier) @type (call_suffix)))
+  (_) @value)
 
 (class_parameter
   (simple_identifier) @var

@@ -586,3 +586,98 @@ def test_should_not_cross_languages() -> None:
         ("run.py:run", "run.py:save"),
         ("App.java:App.run", "App.java:App.save"),
     }
+
+
+def test_should_pick_an_overload_by_argument_count() -> None:
+    edges = _edges(
+        {
+            "app/Repo.java": """
+            package app;
+
+            class Repo {
+                void save(int a) {}
+                void save(int a, int b) {}
+                void log(String first, String... rest) {}
+                void log() {}
+            }
+            """,
+            "app/Service.java": """
+            package app;
+
+            class Service {
+                void run(Repo repo) {
+                    repo.save(1, 2);
+                    repo.log("a", "b", "c");
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Service.java:Service.run", "app/Repo.java:Repo.save@6"),
+        ("app/Service.java:Service.run", "app/Repo.java:Repo.log"),
+    }
+
+
+def test_should_type_calls_on_returned_values() -> None:
+    edges = _edges(
+        {
+            "app/Repo.java": """
+            package app;
+
+            class Repo { void save() {} }
+            """,
+            "app/Factory.java": """
+            package app;
+
+            class Factory { Repo make() { return new Repo(); } }
+            """,
+            "app/Service.java": """
+            package app;
+
+            class Service {
+                private final Factory factory;
+                void run() {
+                    factory.make().save();
+                    var repo = factory.make();
+                    repo.save();
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Factory.java:Factory.make", "app/Repo.java:Repo"),
+        ("app/Service.java:Service.run", "app/Factory.java:Factory.make"),
+        ("app/Service.java:Service.run", "app/Repo.java:Repo.save"),
+    }
+
+
+def test_should_type_a_field_inherited_from_another_file() -> None:
+    edges = _edges(
+        {
+            "app/Repo.java": """
+            package app;
+
+            class Repo { void save() {} }
+            """,
+            "app/BaseTest.java": """
+            package app;
+
+            abstract class BaseTest { protected Repo repo; }
+            """,
+            "app/ServiceTest.java": """
+            package app;
+
+            class ServiceTest extends BaseTest {
+                void run() { repo.save(); }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/ServiceTest.java:ServiceTest.run", "app/Repo.java:Repo.save")
+    }

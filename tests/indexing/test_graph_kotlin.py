@@ -418,3 +418,185 @@ def test_should_not_resolve_a_receiver_of_an_unknown_type() -> None:
     )
 
     assert edges == set()
+
+
+def test_should_pick_an_overload_by_argument_count_and_defaults() -> None:
+    edges = _edges(
+        {
+            "app/utils.kt": """
+            package app
+
+            fun load(): String = ""
+            fun load(path: String, strict: Boolean = false): String = path
+            """,
+            "app/Test.kt": """
+            package app
+
+            fun run() {
+                load()
+                load("a.json")
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Test.kt:run", "app/utils.kt:load"),
+        ("app/Test.kt:run", "app/utils.kt:load@5"),
+    }
+
+
+def test_should_type_calls_on_returned_values() -> None:
+    edges = _edges(
+        {
+            "app/Strategy.kt": """
+            package app
+
+            interface Strategy {
+                fun run()
+            }
+
+            class Repo { fun save() {} }
+            """,
+            "app/Factory.kt": """
+            package app
+
+            class Factory {
+                fun strategy(type: String): Strategy? = null
+                fun repo() = Repo()
+            }
+            """,
+            "app/Service.kt": """
+            package app
+
+            class Service(private val factory: Factory) {
+                fun go() {
+                    factory.strategy("a")!!.run()
+                    val repo = factory.repo()
+                    repo.save()
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Factory.kt:Factory.repo", "app/Strategy.kt:Repo"),
+        ("app/Service.kt:Service.go", "app/Factory.kt:Factory.strategy"),
+        ("app/Service.kt:Service.go", "app/Factory.kt:Factory.repo"),
+        ("app/Service.kt:Service.go", "app/Strategy.kt:Strategy.run"),
+        ("app/Service.kt:Service.go", "app/Strategy.kt:Repo.save"),
+    }
+
+
+def test_should_type_a_local_that_shadows_a_field_through_copy() -> None:
+    edges = _edges(
+        {
+            "app/Wrapper.kt": """
+            package app
+
+            data class Wrapper(val id: String) { fun build() {} }
+            """,
+            "app/Request.kt": """
+            package app
+
+            class Request(private val wrapper: Wrapper) {
+                fun copy() {
+                    val wrapper = wrapper.copy(id = "x")
+                    wrapper.build()
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {("app/Request.kt:Request.copy", "app/Wrapper.kt:Wrapper.build")}
+
+
+def test_should_type_a_field_inherited_from_another_file() -> None:
+    edges = _edges(
+        {
+            "app/Ledger.kt": """
+            package app
+
+            class LedgerService { fun debit() {} }
+            """,
+            "app/BaseTest.kt": """
+            package app
+
+            abstract class BaseTest { lateinit var ledgerService: LedgerService }
+            """,
+            "app/DebitTest.kt": """
+            package app
+
+            class DebitTest : BaseTest() {
+                fun test() { ledgerService.debit() }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/DebitTest.kt:DebitTest.test", "app/Ledger.kt:LedgerService.debit")
+    }
+
+
+def test_should_resolve_this_in_an_extension_function() -> None:
+    edges = _edges(
+        {
+            "app/Validation.kt": """
+            package app
+
+            interface Validation {
+                fun skip(): Boolean
+                fun validate()
+            }
+
+            fun Validation.apply() {
+                if (!skip()) this.validate()
+            }
+            """,
+            "app/Request.kt": """
+            package app
+
+            class Request {
+                fun amount() = this.visaAmount()
+            }
+
+            fun Request.visaAmount(): Int = 0
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Validation.kt:apply", "app/Validation.kt:Validation.skip"),
+        ("app/Validation.kt:apply", "app/Validation.kt:Validation.validate"),
+        ("app/Request.kt:Request.amount", "app/Request.kt:visaAmount"),
+    }
+
+
+def test_should_resolve_a_nested_class_constructor() -> None:
+    edges = _edges(
+        {
+            "app/Config.kt": """
+            package app
+
+            class Config {
+                class Writer { fun write() {} }
+            }
+            """,
+            "app/Test.kt": """
+            package app
+
+            fun run() {
+                val writer = Config.Writer()
+                writer.write()
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Test.kt:run", "app/Config.kt:Config.Writer"),
+        ("app/Test.kt:run", "app/Config.kt:Config.Writer.write"),
+    }

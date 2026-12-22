@@ -38,16 +38,26 @@ class Symbol:
     start_line: int
     end_line: int
     parent: str | None
+    # Supertypes of a class; for a Kotlin extension function, its receiver type.
     bases: list[str] = field(default_factory=list)
+    # A type name, or on the JVM a receiver chain like `Repo(0)` (see Call).
+    return_type: str | None = None
+    # A JVM class's fields as `name:type`, the type in return_type's form.
+    fields: list[str] = field(default_factory=list)
+    min_args: int = 0
+    max_args: int | None = None  # None: unbounded or unknown
 
 
 @dataclass
 class Call:
     path: str
     scope: str
+    # Python: a name. JVM: a chain of fields and calls with argument counts,
+    # e.g. `repo.load(1).items` for `repo.load(x).items.size()`.
     receiver: str | None
     name: str
     line: int
+    args: int | None = None
 
 
 @dataclass

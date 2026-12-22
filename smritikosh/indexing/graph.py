@@ -7,6 +7,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from functools import cache
 from importlib import resources
+from typing import Any
 
 from tree_sitter import Node, Query, QueryCursor
 from tree_sitter_language_pack import get_language
@@ -43,6 +44,7 @@ def graph_file(
     return _graph_file_python(parsed, captures)
 
 
+@sm.tracked  # its source is in the memo key; graph_file's alone would not cover it
 def _graph_file_python(
     parsed: ParsedFile, captures: list[Capture]
 ) -> tuple[list[Symbol], list[Call], list[Import]]:
@@ -87,7 +89,7 @@ def _graph_file_python(
 def _symbols(
     path: str,
     captures: list[Capture],
-    bases_of: Callable[[Node], list[str]] | None = None,
+    details: Callable[[Node, str], dict[str, Any]] | None = None,
 ) -> tuple[list[Symbol], list[tuple[int, int, str]]]:
     defs = sorted(
         _one_kind_per_node(c for c in captures if c.capture_name in _KINDS),
@@ -119,7 +121,7 @@ def _symbols(
                 start_line=node.start_point[0] + 1,
                 end_line=node.end_point[0] + 1,
                 parent=parent,
-                bases=bases_of(node) if bases_of and kind == "class" else [],
+                **(details(node, kind) if details else {}),
             )
         )
     return symbols, spans
@@ -303,69 +305,148 @@ def _jvm_type_name(node: Node) -> str:
     return ".".join(p for p in parts if p)
 
 
-def _jvm_var_is_field(node: Node) -> bool:
-    current: Node | None = node.parent
-    while current is not None:
-        if current.type in (
-            "field_declaration",
-            "constant_declaration",
-            "class_parameter",
-        ):
-            return True
-        if current.type in (
-            "formal_parameter",
-            "local_variable_declaration",
-            "parameter",
-            "property_declaration",
-            "method_declaration",
-            "function_declaration",
-        ):
-            return False
-        current = current.parent
-    return False
+_JVM_PARAMS = ("formal_parameter", "spread_parameter", "parameter", "class_parameter")
+_JVM_COMMENTS = ("line_comment", "block_comment", "comment", "multiline_comment")
 
 
-def _jvm_enclosing_class(
-    scope: str, parents: dict[str, str | None], class_ids: set[str]
-) -> str | None:
-    current: str | None = scope
-    while current is not None:
-        if current in class_ids:
-            return current
-        current = parents.get(current)
+def _jvm_details(node: Node, kind: str) -> dict[str, Any]:
+    """A class's supertypes; a function's return type, arity and extension receiver."""
+    if kind == "class":
+        return {"bases": _jvm_bases(node)}
+    returns = node.child_by_field_name("type")
+    receiver = body = None
+    after_params = False
+    for child in node.children:
+        if child.type == "receiver_type":
+            receiver = _jvm_type_name(child)
+        elif child.type == "function_value_parameters":
+            after_params = True
+        elif after_params and child.type in ("user_type", "nullable_type"):
+            returns = child
+        elif child.type == "function_body":
+            body = child
+    return_type = _jvm_type_name(returns) if returns else None
+    if (
+        not return_type
+        and body
+        and body.children[0].type == "="
+        and body.named_children
+    ):
+        return_type = _jvm_chain(body.named_children[0])  # `fun make() = Repo()`
+    fewest, most = _jvm_arity(node)
+    return {
+        "bases": [receiver] if receiver else [],
+        "return_type": return_type or None,
+        "min_args": fewest,
+        "max_args": most,
+    }
+
+
+def _jvm_arity(node: Node) -> tuple[int, int | None]:
+    """The fewest and most arguments a function takes; most is None for varargs."""
+    params = next(
+        (
+            c
+            for c in node.children
+            if c.type in ("formal_parameters", "function_value_parameters")
+        ),
+        node,  # a Kotlin primary constructor holds its parameters directly
+    )
+    declared = [c for c in params.named_children if c.type in _JVM_PARAMS]
+    defaults = sum(c.type == "=" for c in params.children) + sum(
+        any(t.type == "=" for t in c.children) for c in declared
+    )
+    varargs = any(
+        c.type == "spread_parameter"
+        or (c.type == "parameter_modifiers" and "vararg" in c.text.decode())
+        for c in params.named_children
+    )
+    fewest = max(len(declared) - defaults - varargs, 0)
+    return fewest, None if varargs else len(declared)
+
+
+def _jvm_args(call: Node) -> int:
+    """How many arguments a call passes; a trailing Kotlin lambda counts as one."""
+    if call.type in ("method_invocation", "object_creation_expression"):
+        arguments = call.child_by_field_name("arguments")
+        nodes = arguments.named_children if arguments else []
+    else:
+        suffix = call.named_children[-1]
+        nodes = [c for c in suffix.named_children if c.type == "annotated_lambda"]
+        for values in suffix.named_children:
+            if values.type == "value_arguments":
+                nodes += values.named_children
+    return sum(n.type not in _JVM_COMMENTS for n in nodes)
+
+
+def _jvm_chain(node: Node) -> str | None:
+    """An expression as a receiver chain, e.g. `repo.load(1).items`, or None."""
+    kind, text = node.type, node.text.decode()
+    if kind in ("identifier", "simple_identifier", "type_identifier"):
+        return text
+    if kind in ("this", "super", "this_expression", "super_expression"):
+        return text if text in ("this", "super") else None
+    if kind in ("parenthesized_expression", "postfix_expression"):  # `(x)`, `x!!`
+        return _jvm_chain(node.named_children[0]) if node.named_children else None
+    if kind == "field_access":
+        head = _jvm_chain(node.child_by_field_name("object"))
+        field_name = node.child_by_field_name("field").text.decode()
+        return head and f"{head}.{field_name}"
+    if kind == "navigation_expression":
+        head = _jvm_chain(node.named_children[0])
+        suffix = node.named_children[-1].named_children
+        name = next(
+            (c.text.decode() for c in suffix if c.type == "simple_identifier"), None
+        )
+        return head and name and f"{head}.{name}"
+    if kind == "method_invocation":
+        call = f"{node.child_by_field_name('name').text.decode()}({_jvm_args(node)})"
+        receiver = node.child_by_field_name("object")
+        if receiver is None:
+            return call
+        head = _jvm_chain(receiver)
+        return head and f"{head}.{call}"
+    if kind == "object_creation_expression":
+        name = _jvm_type_name(node.child_by_field_name("type")).rpartition(".")[2]
+        return name and f"{name}({_jvm_args(node)})"
+    if kind == "call_expression":
+        callee = _jvm_chain(node.named_children[0])
+        if callee and not callee.endswith(")"):
+            return f"{callee}({_jvm_args(node)})"
     return None
 
 
-def _retype_jvm(
-    call: Call,
-    scoped_types: dict[tuple[str, str], str | None],
-    field_types: dict[tuple[str, str], set[str | None]],
+def _segment(segment: str) -> tuple[str, int | None]:
+    """`load(2)` is a call to load with two arguments; `items` is a field."""
+    name, paren, args = segment.partition("(")
+    return name, int(args[:-1]) if paren else None
+
+
+def _with_locals(
+    chain: str,
+    scope: str | None,
+    local_types: dict[tuple[str, str], str | None],
     parents: dict[str, str | None],
-    class_ids: set[str],
-) -> Call | None:
-    if call.receiver is None:
-        return call
-    current: str | None = call.scope
+    depth: int = 0,
+) -> str | None:
+    """`chain` with a leading local variable replaced by its declared type or
+    initializer; None when that local is declared two ways."""
+    head, dot, rest = chain.partition(".")
+    current = scope
     while current is not None:
-        key = (current, call.receiver)
-        if key in scoped_types:
-            declared = scoped_types[key]
-            if declared is None:
+        if (current, head) in local_types:
+            declared = local_types[(current, head)]
+            if declared is None or depth > 3:
                 return None
-            return Call(call.path, call.scope, declared, call.name, call.line)
+            # In `val repo = repo.copy()` the initializer's `repo` is the outer one.
+            outer = parents.get(current) if declared.split(".")[0] == head else current
+            declared = _with_locals(declared, outer, local_types, parents, depth + 1)
+            return declared and declared + dot + rest
         current = parents.get(current)
-    owner = _jvm_enclosing_class(call.scope, parents, class_ids)
-    while owner is not None:
-        candidates = field_types.get((owner, call.receiver))
-        if candidates:
-            if len(candidates) == 1 and None not in candidates:
-                declared = next(iter(candidates))
-                return Call(call.path, call.scope, declared, call.name, call.line)
-            return None
-        owner = parents.get(owner)
-    return call
+    return chain
 
 
+@sm.tracked  # see _graph_file_python
 def _graph_file_jvm(
     parsed: ParsedFile, captures: list[Capture]
 ) -> tuple[list[Symbol], list[Call], list[Import]]:
@@ -373,13 +454,11 @@ def _graph_file_jvm(
     if query is None:
         return [], [], []
 
-    symbols, spans = _symbols(parsed.path, captures, _jvm_bases)
-    parents = {s.id: s.parent for s in symbols}
-    class_ids = {s.id for s in symbols if s.kind == "class"}
+    symbols, spans = _symbols(parsed.path, captures, _jvm_details)
+    by_id = {s.id: s for s in symbols}
     imports: list[Import] = []
-    scoped_types: dict[tuple[str, str], str | None] = {}
-    field_types: dict[tuple[str, str], set[str | None]] = defaultdict(set)
-    pending: list[Call] = []
+    local_types: dict[tuple[str, str], str | None] = {}
+    calls: list[Call] = []
 
     for _, match in QueryCursor(query).matches(parsed.tree.root_node):
         text = {key: nodes[0].text.decode() for key, nodes in match.items()}
@@ -401,45 +480,50 @@ def _graph_file_jvm(
                 )
             )
             continue
-        if "var" in text:
-            node = match["var"][0]
-            scope = _innermost(spans, node.start_byte, node.end_byte)
-            if scope is None:
-                continue
-            declared = text["type"]
-            var_name = text["var"]
-            if _jvm_var_is_field(node):
-                owner = scope if scope in class_ids else _jvm_enclosing_class(
-                    scope, parents, class_ids
-                )
-                if owner is not None:
-                    field_types[(owner, var_name)].add(declared)
-            else:
-                seen = scoped_types.get((scope, var_name), declared)
-                scoped_types[(scope, var_name)] = (
-                    declared if seen == declared else None
-                )
-            continue
-        receiver = text.get("receiver")
-        node = match["call"][0]
+        node = match["var" if "var" in match else "call"][0]
         scope = _innermost(spans, node.start_byte, node.end_byte)
         if scope is None:
             continue
-        pending.append(
-            Call(
-                path=parsed.path,
-                scope=scope,
-                receiver=receiver,
-                name=text["name"],
-                line=match["name"][0].start_point[0] + 1,
-            )
+        if "var" in text:
+            declared = text.get("type") or _jvm_chain(match["value"][0])
+            if not declared:
+                continue
+            if node.parent.type == "class_parameter" and by_id[scope].kind != "class":
+                scope = by_id[scope].parent or scope  # a constructor `val` is a field
+            if by_id[scope].kind == "class":
+                by_id[scope].fields.append(f"{text['var']}:{declared}")
+            else:
+                key = (scope, text["var"])
+                same = local_types.get(key, declared) == declared
+                local_types[key] = declared if same else None
+            continue
+        receiver = None
+        if "receiver" in match:
+            receiver = _jvm_chain(match["receiver"][0])
+            if receiver is None:
+                continue
+        line = match["name"][0].start_point[0] + 1
+        calls.append(
+            Call(parsed.path, scope, receiver, text["name"], line, _jvm_args(node))
         )
-    calls: list[Call] = []
-    for call in pending:
-        retyped = _retype_jvm(call, scoped_types, field_types, parents, class_ids)
-        if retyped is not None:
-            calls.append(retyped)
-    return symbols, calls, imports
+
+    parents = {s.id: s.parent for s in symbols}
+    typed: list[Call] = []
+    for call in calls:
+        if call.receiver is not None:
+            call.receiver = _with_locals(
+                call.receiver, call.scope, local_types, parents
+            )
+            if call.receiver is None:
+                continue
+        typed.append(call)
+    return symbols, typed, imports
+
+
+def _takes(symbol: Symbol, args: int) -> bool:
+    return symbol.min_args <= args and (
+        symbol.max_args is None or args <= symbol.max_args
+    )
 
 
 def _resolve_jvm(
@@ -461,6 +545,7 @@ def _resolve_jvm(
 
 class _JvmIndex:
     def __init__(self, symbols: list[Symbol], imports: list[Import]) -> None:
+        self.symbols = {s.id: s for s in symbols}
         self.parent: dict[str, str | None] = {}
         self.in_file: dict[tuple[str, str], list[str]] = defaultdict(list)
         self.members: dict[tuple[str, str], list[str]] = defaultdict(list)
@@ -496,6 +581,20 @@ class _JvmIndex:
             for s in symbols
             if s.kind == "class"
         }
+        # An extension function's receiver type is the implicit `this` in its body.
+        self.extends = {
+            s.id: receiver
+            for s in symbols
+            if s.kind != "class" and s.bases
+            if (receiver := self._supertype(s.path, s.bases[0]))
+        }
+        # A field's type or initializer by (class, name); None if declared two ways.
+        self.fields: dict[tuple[str, str], str | None] = {}
+        for s in symbols:
+            for entry in s.fields:
+                name, _, declared = entry.partition(":")
+                same = self.fields.get((s.id, name), declared) == declared
+                self.fields[(s.id, name)] = declared if same else None
         self.orders: dict[str, list[str] | None] = {}
 
     def _supertype(self, path: str, name: str) -> str | None:
@@ -531,53 +630,142 @@ class _JvmIndex:
         self.orders[owner] = result
         return result
 
-    def _method(self, owner: str, name: str, *, skip_owner: bool = False) -> str | None:
+    def _members(self, owner: str, name: str, *, skip_owner: bool = False) -> list[str]:
+        """Members called `name` in the first class along `owner`'s lookup order
+        that declares any; lookup stops at an unknown supertype."""
         order = self._mro(owner) or [owner]
         for base in order[1:] if skip_owner else order:
             if base not in self.bases:
-                return None
-            matches = self.members.get((base, name))
-            if matches:
-                return _one(matches)
-        return None
+                return []
+            if matches := self.members.get((base, name)):
+                return matches
+        return []
+
+    def _method(
+        self, owner: str, name: str, args: int | None, *, skip_owner: bool = False
+    ) -> str | None:
+        return self._pick(self._members(owner, name, skip_owner=skip_owner), args)
+
+    def _pick(self, ids: list[str], args: int | None) -> str | None:
+        """The one candidate; overloads are narrowed by argument count first."""
+        if len(ids) > 1 and args is not None:
+            ids = [i for i in ids if _takes(self.symbols[i], args)]
+        return _one(ids)
 
     def target(self, call: Call) -> str | None:
-        kotlin = call.path.endswith((".kt", ".kts"))
-        owner = call.scope if call.scope in self.bases else self.parent.get(call.scope)
-        if call.receiver in ("this", "super"):
-            skip = call.receiver == "super"
-            return self._method(owner, call.name, skip_owner=skip) if owner else None
-        if call.receiver is not None:
-            owner = self._type(call.path, call.receiver)
-            if owner is None:
+        owners = self._owners(call.scope)
+        if call.receiver is None:
+            return self._implicit(call.path, owners, call.name, call.args)
+        if call.receiver == "super":
+            if not owners:
                 return None
-            hit = self._method(owner, call.name)
-            if hit is None and kotlin:
-                return self._package_func(call.path, call.name)
-            return hit
-        while owner:
-            hit = self._method(owner, call.name)
-            if hit:
-                return hit
-            owner = self.parent.get(owner)
-        if kotlin:
-            top_level = self._package_func(call.path, call.name)
+            return self._method(owners[0], call.name, call.args, skip_owner=True)
+        owner = self._eval(call.path, call.scope, call.receiver)
+        return self._call_on(owner, call.path, call.name, call.args) if owner else None
+
+    def _owners(self, scope: str) -> list[str]:
+        """The implicit receivers of code in `scope`, innermost first."""
+        owners: list[str] = []
+        current: str | None = scope
+        while current is not None:
+            if current in self.extends:
+                owners.append(self.extends[current])
+            if current in self.bases:
+                owners.append(current)
+            current = self.parent.get(current)
+        return owners
+
+    def _implicit(
+        self, path: str, owners: list[str], name: str, args: int | None
+    ) -> str | None:
+        """A call with no receiver: a member in scope, a top-level function, or a
+        constructor."""
+        for owner in owners:
+            if candidates := self._members(owner, name):
+                return self._pick(candidates, args)
+        if path.endswith((".kt", ".kts")):
+            top_level = self._package_func(path, name, args)
             if top_level is not None:
                 return top_level
-        local = _one(self.in_file.get((call.path, call.name), []))
+        local = self._pick(self.in_file.get((path, name), []), args)
         if local is not None:
             return local
-        constructed = self._type(call.path, call.name)
+        constructed = self._type(path, name)
         if constructed is not None:
-            return (
-                _one(self.members.get((constructed, call.name), [])) or constructed
-            )
-        prefix = self.imports.get((call.path, call.name))
+            constructors = self.members.get((constructed, name), [])
+            return self._pick(constructors, args) or constructed
+        prefix = self.imports.get((path, name))
         if prefix is not None and prefix in self.type_id:
-            return _one(self.members.get((self.type_id[prefix], call.name), []))
+            return self._pick(self.members.get((self.type_id[prefix], name), []), args)
         return None
 
-    def _package_func(self, path: str, name: str) -> str | None:
+    def _call_on(
+        self, owner: str, path: str, name: str, args: int | None
+    ) -> str | None:
+        """A method of `owner`, else a Kotlin extension function in reach of `path`."""
+        hit = self._method(owner, name, args)
+        if hit is None and path.endswith((".kt", ".kts")):
+            return self._package_func(path, name, args)
+        return hit
+
+    def _eval(self, path: str, scope: str, chain: str, depth: int = 0) -> str | None:
+        """The class a receiver chain evaluates to in `scope`, or None."""
+        if depth > 8:
+            return None
+        head, *rest = chain.split(".")
+        name, args = _segment(head)
+        owners = self._owners(scope)
+        owner: str | None
+        if head in ("this", "super"):
+            owner = owners[0] if owners else None
+        elif args is not None:
+            owner = self._returns(self._implicit(path, owners, name, args), depth)
+        else:
+            owner = self._field(owners, name, depth) or self._type(path, name)
+        for segment in rest:
+            if owner is None:
+                return None
+            name, args = _segment(segment)
+            if args is None:
+                owner = self._field([owner], name, depth) or self._nested(owner, name)
+            elif hit := self._call_on(owner, path, name, args):
+                owner = self._returns(hit, depth)
+            elif name != "copy":  # a data class's generated copy() keeps its type
+                owner = None
+        return owner
+
+    def _field(self, owners: list[str], name: str, depth: int) -> str | None:
+        """The class of field `name` on the nearest owner declaring or inheriting it."""
+        for owner in owners:
+            for cls in self._mro(owner) or [owner]:
+                if cls not in self.bases:
+                    break
+                if (cls, name) in self.fields:
+                    declared = self.fields[(cls, name)]
+                    if declared is None:
+                        return None
+                    return self._eval(self.symbols[cls].path, cls, declared, depth + 1)
+        return None
+
+    def _nested(self, owner: str, name: str) -> str | None:
+        nested = self.members.get((owner, name), [])
+        return next((i for i in nested if self.symbols[i].kind == "class"), None)
+
+    def _returns(self, target: str | None, depth: int) -> str | None:
+        """The class a call to `target` yields: the class it constructs, or its
+        declared return type."""
+        symbol = self.symbols.get(target) if target else None
+        if symbol is None:
+            return None
+        if symbol.kind == "class":
+            return symbol.id
+        if symbol.parent and symbol.name == self.symbols[symbol.parent].name:
+            return symbol.parent
+        if symbol.return_type:
+            return self._eval(symbol.path, symbol.id, symbol.return_type, depth + 1)
+        return None
+
+    def _package_func(self, path: str, name: str, args: int | None) -> str | None:
         """A Kotlin top-level function: imported by name, else same package or `.*`."""
         imported = self.imports.get((path, name))
         packages = (
@@ -587,7 +775,7 @@ class _JvmIndex:
         )
         for package in packages:
             if matches := self.pkg_funcs.get((package, name)):
-                return _one(matches)
+                return self._pick(matches, args)
         return None
 
     def _type(self, path: str, name: str) -> str | None:

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import astuple
+from dataclasses import astuple, fields
+from typing import TypeVar
 
 import duckdb
 
@@ -15,6 +16,7 @@ from smritikosh.ports.storage import StorageAdapter
 __all__ = ["DuckDBAdapter"]
 
 _GRAPH_TABLES = ("symbols", "calls", "imports")
+_Row = TypeVar("_Row", Symbol, Call, Import)
 
 
 class DuckDBAdapter(StorageAdapter):
@@ -73,9 +75,6 @@ class DuckDBAdapter(StorageAdapter):
             """
         )
         self.con.execute(
-            "ALTER TABLE symbols ADD COLUMN IF NOT EXISTS bases TEXT[] DEFAULT []"
-        )
-        self.con.execute(
             """
             CREATE TABLE IF NOT EXISTS calls (
                 path     TEXT NOT NULL,
@@ -106,6 +105,16 @@ class DuckDBAdapter(StorageAdapter):
             )
             """
         )
+        # Upgrade existing graphs in place; rows are read and written by column name.
+        for table, column in (
+            ("symbols", "bases TEXT[] DEFAULT []"),
+            ("symbols", "return_type TEXT"),
+            ("symbols", "fields TEXT[] DEFAULT []"),
+            ("symbols", "min_args INTEGER DEFAULT 0"),
+            ("symbols", "max_args INTEGER"),
+            ("calls", "args INTEGER"),
+        ):
+            self.con.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column}")
 
     # ------------------------------------------------------------------ nodes
 
@@ -242,21 +251,18 @@ class DuckDBAdapter(StorageAdapter):
         try:
             for table in _GRAPH_TABLES:
                 self.con.execute(f"DELETE FROM {table} WHERE path = ?", [path])  # noqa: S608
-            if symbols:
-                self.con.executemany(
-                    "INSERT INTO symbols VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    [astuple(s) for s in symbols],
-                )
-            if calls:
-                self.con.executemany(
-                    "INSERT INTO calls VALUES (?, ?, ?, ?, ?)",
-                    [astuple(c) for c in calls],
-                )
-            if imports:
-                self.con.executemany(
-                    "INSERT INTO imports VALUES (?, ?, ?, ?)",
-                    [astuple(i) for i in imports],
-                )
+            for table, rows in (
+                ("symbols", symbols),
+                ("calls", calls),
+                ("imports", imports),
+            ):
+                if rows:
+                    names = [f.name for f in fields(rows[0])]
+                    self.con.executemany(
+                        f"INSERT INTO {table} ({', '.join(names)}) "  # noqa: S608
+                        f"VALUES ({', '.join('?' * len(names))})",
+                        [astuple(row) for row in rows],
+                    )
             self.con.commit()
         except Exception:
             self.con.rollback()
@@ -264,13 +270,15 @@ class DuckDBAdapter(StorageAdapter):
 
     def load_graph(self) -> tuple[list[Symbol], list[Call], list[Import]]:
         return (
-            [Symbol(*row) for row in self._rows("symbols")],
-            [Call(*row) for row in self._rows("calls")],
-            [Import(*row) for row in self._rows("imports")],
+            self._rows("symbols", Symbol),
+            self._rows("calls", Call),
+            self._rows("imports", Import),
         )
 
-    def _rows(self, table: str) -> list[tuple]:
-        return self.con.execute(f"SELECT * FROM {table}").fetchall()  # noqa: S608
+    def _rows(self, table: str, model: type[_Row]) -> list[_Row]:
+        names = ", ".join(f.name for f in fields(model))  # type: ignore[arg-type]
+        rows = self.con.execute(f"SELECT {names} FROM {table}").fetchall()  # noqa: S608
+        return [model(*row) for row in rows]
 
     def replace_edges(self, edges: list[Edge]) -> None:
         self.con.begin()
