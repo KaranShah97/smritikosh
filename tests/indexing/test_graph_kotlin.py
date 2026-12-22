@@ -673,3 +673,49 @@ def test_should_resolve_an_extension_function_declared_in_a_class() -> None:
         ("app/Service.kt:Service.handle", "app/Service.kt:Log.merchant"),
         ("app/Service.kt:Service.handle", "app/Service.kt:Service.withPos"),
     }
+
+
+def test_should_resolve_function_references() -> None:
+    edges = _edges(
+        {
+            "app/Repo.kt": """
+            package app
+
+            class Repo {
+                fun save(s: String) {}
+                fun log() {}
+                fun log(s: String) {}
+                class Inner {
+                    fun go(s: String) {}
+                }
+            }
+
+            fun top(s: String) {}
+            """,
+            "app/Service.kt": """
+            package app
+
+            class Service(private val repo: Repo) {
+                fun handle(s: String) {}
+
+                fun run(items: List<String>) {
+                    items.forEach(repo::save)
+                    items.forEach(this::handle)
+                    items.forEach(::top)
+                    items.forEach(repo::log)
+                    val make = ::Repo
+                    val go = Repo.Inner::go
+                }
+            }
+            """,
+        }
+    )
+
+    run = "app/Service.kt:Service.run"
+    assert edges == {
+        (run, "app/Repo.kt:Repo.save"),
+        (run, "app/Service.kt:Service.handle"),
+        (run, "app/Repo.kt:top"),
+        (run, "app/Repo.kt:Repo"),
+        (run, "app/Repo.kt:Repo.Inner.go"),
+    }

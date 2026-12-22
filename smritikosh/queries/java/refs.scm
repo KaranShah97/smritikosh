@@ -30,6 +30,12 @@
 (object_creation_expression
   type: [(type_identifier) @name (generic_type (type_identifier) @name)]) @call
 
+; A method reference such as `repo::save` counts as a call; `Repo::new` does not.
+(method_reference
+  .
+  (_) @receiver
+  (identifier) @name .) @call
+
 ; ── typed declarations ───────────────────────────────────────────────────────
 ; So `repo.save()` resolves via the receiver's declared type. `Repo<T>` is `Repo`.
 ; A `var` takes its initializer, typed when the call graph is resolved.

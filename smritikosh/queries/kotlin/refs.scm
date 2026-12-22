@@ -34,6 +34,18 @@
     (navigation_suffix (simple_identifier) @name))
   (call_suffix)) @call
 
+; A function reference counts as a call. `repo::save` and `::top` parse as
+; callable_reference, `this::handle` and `a.b::c` as a navigation with `::`.
+
+(callable_reference
+  (type_identifier)? @receiver
+  (simple_identifier) @name) @call
+
+(navigation_expression
+  .
+  (_) @receiver
+  (navigation_suffix "::" (simple_identifier) @name)) @call
+
 ; ── typed declarations ───────────────────────────────────────────────────────
 ; So `repo.save()` resolves via the receiver's declared type. `Repo?` is `Repo`.
 ; An untyped `val` takes its initializer, typed when the call graph is resolved.

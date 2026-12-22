@@ -681,3 +681,44 @@ def test_should_type_a_field_inherited_from_another_file() -> None:
     assert edges == {
         ("app/ServiceTest.java:ServiceTest.run", "app/Repo.java:Repo.save")
     }
+
+
+def test_should_resolve_method_references() -> None:
+    edges = _edges(
+        {
+            "app/Repo.java": """
+            package app;
+
+            class Repo {
+                void save(String s) {}
+                static void audit(String s) {}
+                void log() {}
+                void log(String s) {}
+            }
+            """,
+            "app/Service.java": """
+            package app;
+
+            import java.util.List;
+
+            class Service {
+                private Repo repo;
+
+                void handle(String s) {}
+
+                void run(List<String> items) {
+                    items.forEach(repo::save);
+                    items.forEach(this::handle);
+                    items.forEach(Repo::audit);
+                    items.forEach(repo::log);
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Service.java:Service.run", "app/Repo.java:Repo.save"),
+        ("app/Service.java:Service.run", "app/Service.java:Service.handle"),
+        ("app/Service.java:Service.run", "app/Repo.java:Repo.audit"),
+    }

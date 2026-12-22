@@ -306,6 +306,8 @@ def _jvm_type_name(node: Node) -> str:
 
 
 _JVM_PARAMS = ("formal_parameter", "spread_parameter", "parameter", "class_parameter")
+# A reference such as `repo::save` passes no arguments of its own.
+_JVM_REFERENCES = ("method_reference", "callable_reference", "navigation_expression")
 _JVM_COMMENTS = ("line_comment", "block_comment", "comment", "multiline_comment")
 
 
@@ -508,9 +510,8 @@ def _graph_file_jvm(
             if receiver is None:
                 continue
         line = match["name"][0].start_point[0] + 1
-        calls.append(
-            Call(parsed.path, scope, receiver, text["name"], line, _jvm_args(node))
-        )
+        args = None if node.type in _JVM_REFERENCES else _jvm_args(node)
+        calls.append(Call(parsed.path, scope, receiver, text["name"], line, args))
 
     parents = {s.id: s.parent for s in symbols}
     typed: list[Call] = []
