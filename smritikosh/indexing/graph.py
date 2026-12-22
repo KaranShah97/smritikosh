@@ -333,6 +333,77 @@ def _in_anonymous_object(node: Node) -> bool:
     return False
 
 
+def _lambda_params(lambda_node: Node) -> list[str]:
+    """A lambda's untyped parameter names; Kotlin's implicit one is `it`."""
+    if lambda_node.type == "lambda_literal":
+        params = [
+            c for c in lambda_node.named_children if c.type == "lambda_parameters"
+        ]
+        if not params:
+            return ["it"]
+        return [n.text.decode() for n in _descendants(params[0], "simple_identifier")]
+    params = lambda_node.child_by_field_name("parameters")
+    if params is None or params.type == "formal_parameters":  # typed: a declaration
+        return []
+    return [n.text.decode() for n in _descendants(params, "identifier")]
+
+
+def _descendants(node: Node, kind: str) -> list[Node]:
+    if node.type == kind:
+        return [node]
+    return [d for child in node.named_children for d in _descendants(child, kind)]
+
+
+def _lambda_subject(lambda_node: Node) -> str | None:
+    """What a lambda's parameter receives, as a chain ending in the call it is
+    passed to: `cards.forEach{}` for the lambda in `cards.forEach { ... }`."""
+    call = lambda_node.parent
+    while call is not None and call.type in (
+        "annotated_lambda",
+        "value_argument",
+        "value_arguments",
+        "call_suffix",
+        "argument_list",
+    ):
+        call = call.parent
+    if call is None:
+        return None
+    if call.type == "method_invocation":
+        receiver, name = (
+            call.child_by_field_name("object"),
+            call.child_by_field_name("name"),
+        )
+    elif call.type == "call_expression" and call.named_children[0].type == (
+        "navigation_expression"
+    ):
+        callee = call.named_children[0]
+        receiver, suffix = callee.named_children[0], callee.named_children[-1]
+        name = next(
+            (c for c in suffix.named_children if c.type == "simple_identifier"), None
+        )
+    else:
+        return None
+    head = _jvm_chain(receiver) if receiver is not None and name is not None else None
+    return head and f"{head}.{name.text.decode()}{{}}"
+
+
+def _in_lambdas(chain: str, node: Node) -> str | None:
+    """`chain` with a leading lambda parameter replaced by what the lambda receives,
+    out through any enclosing lambdas; None when such a parameter cannot be typed."""
+    parent = node.parent
+    while parent is not None:
+        if parent.type in ("lambda_literal", "lambda_expression"):
+            params = _lambda_params(parent)
+            head, dot, rest = chain.partition(".")
+            if head in params:
+                subject = _lambda_subject(parent) if len(params) == 1 else None
+                if subject is None:
+                    return None
+                chain = subject + dot + rest
+        parent = parent.parent
+    return chain
+
+
 def _jvm_type(node: Node) -> str:
     """A declared type with its last type argument, the element a container such
     as `Optional<Card>`, `List<Card>` or `Map<String, Card>` yields: `List<Card>`."""
@@ -471,8 +542,11 @@ def _segment(segment: str) -> tuple[str, int | None]:
 _SAME_TYPE = {"also", "apply", "copy"}
 
 # _eval's value for a container from outside the repo, such as Optional<Card>:
-# this prefix and then its element's class id.
-_ITEMS = "[]"
+# a prefix and then its element's class id. A map's element is its value type,
+# but a lambda iterating the map gets an entry instead.
+_ITEMS, _VALUES = "[]", "{}"
+# Kotlin calls whose lambda gets the receiver itself as `it`.
+_PASSES_RECEIVER = {"also", "let", "takeIf", "takeUnless", "use"}
 # Calls on such a container that return its element; `body` is a property.
 _ELEMENT = set(
     "first firstOrNull last lastOrNull single singleOrNull find get getOrNull"
@@ -565,11 +639,11 @@ def _graph_file_jvm(
         node = match["var" if "var" in match else "call"][0]
         scope = _innermost(spans, node.start_byte, node.end_byte)
         if "var" in text:
-            declared = (
-                _jvm_type(match["type"][0])
-                if "type" in match
-                else _jvm_chain(match["value"][0])
-            )
+            if "type" in match:
+                declared: str | None = _jvm_type(match["type"][0])
+            else:
+                value = _jvm_chain(match["value"][0])
+                declared = value and _in_lambdas(value, node)
             if not declared:
                 continue
             if node.parent.type == "class_parameter" and by_id[scope].kind != "class":
@@ -592,6 +666,9 @@ def _graph_file_jvm(
             if receiver.partition(".")[0] in ("this", "super") and (
                 _in_anonymous_object(node)
             ):
+                continue
+            receiver = _in_lambdas(receiver, node)
+            if receiver is None:
                 continue
         line = match["name"][0].start_point[0] + 1
         args = None if node.type in _JVM_REFERENCES else _jvm_args(node)
@@ -849,16 +926,22 @@ class _JvmIndex:
             owner = self._field(owners, name, depth) or self._type(path, base)
             if owner is None and element:  # e.g. Optional<Card>
                 item = self._eval(path, scope, element[:-1], depth + 1)
-                owner = item and _ITEMS + item
+                prefix = _VALUES if base.endswith("Map") else _ITEMS
+                owner = item and prefix + item
         if owner is None and rest:
             owner, rest = self._qualified([head, *rest])
         for segment in rest:
             if owner is None:
                 return None
+            if segment.endswith("{}"):  # a lambda's parameter, as in `cards.forEach{}`
+                if segment[:-2] not in _PASSES_RECEIVER:
+                    is_items = owner.startswith(_ITEMS)
+                    owner = owner.removeprefix(_ITEMS) if is_items else None
+                continue
             name, args = _segment(segment)
-            if owner.startswith(_ITEMS):
+            if owner.startswith((_ITEMS, _VALUES)):
                 if name in _ELEMENT if args is not None else name == "body":
-                    owner = owner.removeprefix(_ITEMS)
+                    owner = owner[len(_ITEMS) :]
                 elif name not in _SAME_ITEMS:
                     owner = None
             elif args is None:

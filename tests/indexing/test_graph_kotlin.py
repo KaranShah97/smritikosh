@@ -825,3 +825,48 @@ def test_should_resolve_fully_qualified_names() -> None:
         ("app/Service.kt:run", "app/dtos/Visa.kt:Visa.Visa"),
         ("app/Service.kt:run", "app/dtos/Visa.kt:Visa.send"),
     }
+
+
+def test_should_type_lambda_parameters() -> None:
+    edges = _edges(
+        {
+            "app/Service.kt": """
+            package app
+
+            class Item {
+                fun ship() {}
+            }
+
+            class Card {
+                fun activate() {}
+                fun items(): List<Item> = listOf()
+            }
+
+            class Service(
+                private val cards: List<Card>,
+                private val byId: Map<String, Card>,
+            ) {
+                fun each() = cards.forEach { it.activate() }
+                fun named() = cards.forEach { card -> card.activate() }
+                fun nested() = cards.forEach { it.items().forEach { it.ship() } }
+                fun scoped(card: Card) = card.let { it.activate() }
+                fun local() = cards.forEach {
+                    val c = it
+                    c.activate()
+                }
+                fun entries() = byId.forEach { it.activate() }
+                fun pairs() = byId.forEach { (k, card) -> card.activate() }
+            }
+            """,
+        }
+    )
+
+    service, card = "app/Service.kt:Service", "app/Service.kt:Card"
+    assert edges == {
+        (f"{service}.each", f"{card}.activate"),
+        (f"{service}.named", f"{card}.activate"),
+        (f"{service}.nested", f"{card}.items"),
+        (f"{service}.nested", "app/Service.kt:Item.ship"),
+        (f"{service}.scoped", f"{card}.activate"),
+        (f"{service}.local", f"{card}.activate"),
+    }

@@ -826,3 +826,38 @@ def test_should_resolve_fully_qualified_names() -> None:
         ("app/Service.java:Service.run", "app/dtos/Visa.java:Visa.make"),
         ("app/Service.java:Service.run", "app/dtos/Visa.java:Visa.send"),
     }
+
+
+def test_should_type_lambda_parameters() -> None:
+    edges = _edges(
+        {
+            "app/Service.java": """
+            package app;
+
+            import java.util.List;
+            import java.util.Optional;
+
+            class Card {
+                void activate() {}
+            }
+
+            class Service {
+                private List<Card> cards;
+                private Optional<Card> chosen;
+
+                void each() { cards.forEach(card -> card.activate()); }
+                void stream() { cards.stream().forEach(c -> c.activate()); }
+                void optional() { chosen.ifPresent(c -> c.activate()); }
+                void block() { cards.forEach(c -> { c.activate(); }); }
+            }
+            """,
+        }
+    )
+
+    service, activate = "app/Service.java:Service", "app/Service.java:Card.activate"
+    assert edges == {
+        (f"{service}.each", activate),
+        (f"{service}.stream", activate),
+        (f"{service}.optional", activate),
+        (f"{service}.block", activate),
+    }

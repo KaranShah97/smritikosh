@@ -26,8 +26,9 @@ heading is renamed to the version and a fresh `Unreleased` opens above it.
   through calls such as `get()`, `first()` and `orElseThrow()` on `Optional<Card>`
   or `List<Card>`, and through `filter` or `stream()`. Fully qualified names such as
   `com.app.Visa(1)` resolve, and an anonymous object's methods no longer count as
-  members of the enclosing class. Ambiguous calls stay
-  unresolved. Python output is unchanged.
+  members of the enclosing class. A lambda's single parameter (`it`, `card ->`) is
+  typed as the element of the container it iterates, or as the receiver for `let`
+  and `also`. Ambiguous calls stay unresolved. Python output is unchanged.
   Re-index a Java or Kotlin repo with `--full` to pick it up.
 - `smritikosh install` writes a short agent-instruction block, rendered from the same
   source as `explore tools`, so an agent knows the index exists and how to use it.
