@@ -765,3 +765,64 @@ def test_should_type_elements_of_generic_containers() -> None:
         (f"{service}.local", "app/Service.java:Repo.findById"),
         (f"{service}.local", card),
     }
+
+
+def test_should_not_resolve_this_or_super_in_an_anonymous_class_to_the_class() -> None:
+    edges = _edges(
+        {
+            "app/Reader.java": """
+            package app;
+
+            class Base {
+                void close() {}
+            }
+
+            class Reader extends Base {
+                void read() {
+                    Runnable task = new Runnable() {
+                        public void run() {
+                            super.close();
+                            this.close();
+                            done();
+                        }
+                        void done() {}
+                    };
+                    this.close();
+                }
+            }
+            """,
+        }
+    )
+
+    # The object's methods keep their ids but are not members of Reader.
+    assert edges == {
+        ("app/Reader.java:Reader.read", "app/Reader.java:Base.close"),
+        ("app/Reader.java:Reader.run", "app/Reader.java:Reader.done"),
+    }
+
+
+def test_should_resolve_fully_qualified_names() -> None:
+    edges = _edges(
+        {
+            "app/dtos/Visa.java": """
+            package app.dtos;
+
+            public class Visa {
+                public static Visa make() { return null; }
+                public void send() {}
+            }
+            """,
+            "app/Service.java": """
+            package app;
+
+            class Service {
+                void run() { app.dtos.Visa.make().send(); }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Service.java:Service.run", "app/dtos/Visa.java:Visa.make"),
+        ("app/Service.java:Service.run", "app/dtos/Visa.java:Visa.send"),
+    }

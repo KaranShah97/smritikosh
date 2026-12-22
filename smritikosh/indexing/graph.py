@@ -306,6 +306,33 @@ def _jvm_type_name(node: Node) -> str:
     return ".".join(p for p in parts if p)
 
 
+_JVM_CLASSES = (
+    "class_declaration",
+    "interface_declaration",
+    "enum_declaration",
+    "record_declaration",
+    "object_declaration",
+    "companion_object",
+)
+
+
+def _in_anonymous_object(node: Node) -> bool:
+    """Whether the nearest class around `node` is an anonymous object, such as
+    Kotlin's `object : Runnable {}` or Java's `new Runnable() {}`."""
+    parent = node.parent
+    while parent is not None:
+        if parent.type == "object_literal" or (
+            parent.type == "class_body"
+            and parent.parent is not None
+            and parent.parent.type == "object_creation_expression"
+        ):
+            return True
+        if parent.type in _JVM_CLASSES:
+            return False
+        parent = parent.parent
+    return False
+
+
 def _jvm_type(node: Node) -> str:
     """A declared type with its last type argument, the element a container such
     as `Optional<Card>`, `List<Card>` or `Map<String, Card>` yields: `List<Card>`."""
@@ -498,6 +525,18 @@ def _graph_file_jvm(
         return [], [], []
 
     symbols, spans = _symbols(parsed.path, captures, _jvm_details)
+    # An anonymous object's methods belong to the code around the object, not to
+    # the enclosing class, which would otherwise seem to declare them.
+    root = parsed.tree.root_node
+    anonymous = {
+        span[2]
+        for span in spans
+        if _in_anonymous_object(root.descendant_for_byte_range(span[0], span[1]))
+    }
+    outer = [span for span in spans if span[2] not in anonymous]
+    for symbol, (start, end, _) in zip(symbols, spans, strict=True):
+        if symbol.id in anonymous:
+            symbol.parent = _innermost(outer, start, end)
     by_id = {s.id: s for s in symbols}
     imports: list[Import] = []
     local_types: dict[tuple[str, str], str | None] = {}
@@ -548,6 +587,11 @@ def _graph_file_jvm(
         if "receiver" in match:
             receiver = _jvm_chain(match["receiver"][0])
             if receiver is None:
+                continue
+            # There `this` and `super` mean the object, whose supertypes are unknown.
+            if receiver.partition(".")[0] in ("this", "super") and (
+                _in_anonymous_object(node)
+            ):
                 continue
         line = match["name"][0].start_point[0] + 1
         args = None if node.type in _JVM_REFERENCES else _jvm_args(node)
@@ -701,14 +745,15 @@ class _JvmIndex:
     def target(self, call: Call) -> str | None:
         owners = self._owners(call.scope)
         if call.receiver is None:
-            return self._implicit(call.path, owners, call.name, call.args)
+            return self._implicit(call.path, call.scope, owners, call.name, call.args)
         if call.receiver == "super":
             if not owners:
                 return None
             return self._method(owners[0], call.name, call.args, skip_owner=True)
         owner = self._eval(call.path, call.scope, call.receiver)
-        if owner is None:
-            return None
+        if owner is None:  # perhaps a constructor named in full: `com.app.Visa(1)`
+            cls = self.type_id.get(f"{call.receiver}.{call.name}")
+            return self._construct(cls, call.args) if cls else None
         return self._call_on(owner, call.path, call.scope, call.name, call.args)
 
     def _owners(self, scope: str) -> list[str]:
@@ -724,10 +769,16 @@ class _JvmIndex:
         return owners
 
     def _implicit(
-        self, path: str, owners: list[str], name: str, args: int | None
+        self, path: str, scope: str, owners: list[str], name: str, args: int | None
     ) -> str | None:
-        """A call with no receiver: a member in scope, a top-level function, or a
-        constructor."""
+        """A call with no receiver: a function declared around `scope` (such as
+        another method of the same anonymous object), a member in scope, a
+        top-level function, or a constructor."""
+        around = self.parent.get(scope)
+        while around is not None and around not in self.bases:
+            if candidates := self.members.get((around, name)):
+                return self._pick(candidates, args)
+            around = self.parent.get(around)
         for owner in owners:
             if candidates := self._members(owner, name):
                 return self._pick(candidates, args)
@@ -740,12 +791,26 @@ class _JvmIndex:
             return local
         constructed = self._type(path, name)
         if constructed is not None:
-            constructors = self.members.get((constructed, name), [])
-            return self._pick(constructors, args) or constructed
+            return self._construct(constructed, args)
         prefix = self.imports.get((path, name))
         if prefix is not None and prefix in self.type_id:
             return self._pick(self.members.get((self.type_id[prefix], name), []), args)
         return None
+
+    def _construct(self, cls: str, args: int | None) -> str:
+        """The constructor of `cls` that `args` arguments pick, else the class."""
+        constructors = self.members.get((cls, self.symbols[cls].name), [])
+        return self._pick(constructors, args) or cls
+
+    def _qualified(self, segments: list[str]) -> tuple[str | None, list[str]]:
+        """A class named in full at the start of a chain, as in
+        `com.app.Visa.make(0)` or `com.app.Visa(1)`, and the segments after it."""
+        for n in range(len(segments), 1, -1):
+            name = _segment(segments[n - 1])[0]
+            cls = self.type_id.get(".".join([*segments[: n - 1], name]))
+            if cls is not None:
+                return cls, segments[n:]
+        return None, segments
 
     def _call_on(
         self, owner: str, path: str, scope: str, name: str, args: int | None
@@ -774,7 +839,7 @@ class _JvmIndex:
         if head in ("this", "super"):
             owner = owners[0] if owners else None
         elif args is not None:
-            hit = self._implicit(path, owners, name, args)
+            hit = self._implicit(path, scope, owners, name, args)
             if hit is None and name in _SAME_TYPE:
                 owner = owners[0] if owners else None
             else:
@@ -785,6 +850,8 @@ class _JvmIndex:
             if owner is None and element:  # e.g. Optional<Card>
                 item = self._eval(path, scope, element[:-1], depth + 1)
                 owner = item and _ITEMS + item
+        if owner is None and rest:
+            owner, rest = self._qualified([head, *rest])
         for segment in rest:
             if owner is None:
                 return None

@@ -762,3 +762,66 @@ def test_should_type_elements_of_generic_containers() -> None:
         (f"{service}.param", card),
         (f"{service}.mapped", "app/Service.kt:CardRepo.findAll"),
     }
+
+
+def test_should_not_resolve_this_or_super_in_an_anonymous_object_to_the_class() -> None:
+    edges = _edges(
+        {
+            "app/Reader.kt": """
+            package app
+
+            import java.io.FilterReader
+            import java.io.StringReader
+
+            open class Base {
+                open fun close() {}
+            }
+
+            class Reader : Base() {
+                fun read() {
+                    val input = object : FilterReader(StringReader("")) {
+                        override fun close() {
+                            super.close()
+                            this.close()
+                            done()
+                        }
+                        fun done() {}
+                    }
+                    this.close()
+                }
+            }
+            """,
+        }
+    )
+
+    # The object's methods keep their ids but are not members of Reader.
+    assert edges == {
+        ("app/Reader.kt:Reader.read", "app/Reader.kt:Base.close"),
+        ("app/Reader.kt:Reader.close", "app/Reader.kt:Reader.done"),
+    }
+
+
+def test_should_resolve_fully_qualified_names() -> None:
+    edges = _edges(
+        {
+            "app/dtos/Visa.kt": """
+            package app.dtos
+
+            class Visa(val id: String) {
+                fun send() {}
+            }
+            """,
+            "app/Service.kt": """
+            package app
+
+            fun run() {
+                app.dtos.Visa("1").send()
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Service.kt:run", "app/dtos/Visa.kt:Visa.Visa"),
+        ("app/Service.kt:run", "app/dtos/Visa.kt:Visa.send"),
+    }
