@@ -422,6 +422,10 @@ def _segment(segment: str) -> tuple[str, int | None]:
     return name, int(args[:-1]) if paren else None
 
 
+# Kotlin's apply/also and a data class's generated copy() return their receiver.
+_SAME_TYPE = {"also", "apply", "copy"}
+
+
 def _with_locals(
     chain: str,
     scope: str | None,
@@ -433,7 +437,7 @@ def _with_locals(
     initializer; None when that local is declared two ways."""
     head, dot, rest = chain.partition(".")
     current = scope
-    while current is not None:
+    while True:  # out to None, the file's top level
         if (current, head) in local_types:
             declared = local_types[(current, head)]
             if declared is None or depth > 3:
@@ -442,8 +446,9 @@ def _with_locals(
             outer = parents.get(current) if declared.split(".")[0] == head else current
             declared = _with_locals(declared, outer, local_types, parents, depth + 1)
             return declared and declared + dot + rest
+        if current is None:
+            return chain
         current = parents.get(current)
-    return chain
 
 
 @sm.tracked  # see _graph_file_python
@@ -482,20 +487,20 @@ def _graph_file_jvm(
             continue
         node = match["var" if "var" in match else "call"][0]
         scope = _innermost(spans, node.start_byte, node.end_byte)
-        if scope is None:
-            continue
         if "var" in text:
             declared = text.get("type") or _jvm_chain(match["value"][0])
             if not declared:
                 continue
             if node.parent.type == "class_parameter" and by_id[scope].kind != "class":
                 scope = by_id[scope].parent or scope  # a constructor `val` is a field
-            if by_id[scope].kind == "class":
+            if scope is not None and by_id[scope].kind == "class":
                 by_id[scope].fields.append(f"{text['var']}:{declared}")
-            else:
+            else:  # with no scope, a Kotlin top-level property seen by the whole file
                 key = (scope, text["var"])
                 same = local_types.get(key, declared) == declared
                 local_types[key] = declared if same else None
+            continue
+        if scope is None:
             continue
         receiver = None
         if "receiver" in match:
@@ -661,7 +666,9 @@ class _JvmIndex:
                 return None
             return self._method(owners[0], call.name, call.args, skip_owner=True)
         owner = self._eval(call.path, call.scope, call.receiver)
-        return self._call_on(owner, call.path, call.name, call.args) if owner else None
+        if owner is None:
+            return None
+        return self._call_on(owner, call.path, call.scope, call.name, call.args)
 
     def _owners(self, scope: str) -> list[str]:
         """The implicit receivers of code in `scope`, innermost first."""
@@ -700,11 +707,17 @@ class _JvmIndex:
         return None
 
     def _call_on(
-        self, owner: str, path: str, name: str, args: int | None
+        self, owner: str, path: str, scope: str, name: str, args: int | None
     ) -> str | None:
-        """A method of `owner`, else a Kotlin extension function in reach of `path`."""
+        """A method of `owner`, else a Kotlin extension function on it declared in
+        a class around `scope`, else one in reach of `path`."""
         hit = self._method(owner, name, args)
         if hit is None and path.endswith((".kt", ".kts")):
+            order = self._mro(owner) or [owner]
+            for cls in self._owners(scope):
+                members = self.members.get((cls, name), [])
+                if ids := [i for i in members if self.extends.get(i) in order]:
+                    return self._pick(ids, args)
             return self._package_func(path, name, args)
         return hit
 
@@ -719,7 +732,11 @@ class _JvmIndex:
         if head in ("this", "super"):
             owner = owners[0] if owners else None
         elif args is not None:
-            owner = self._returns(self._implicit(path, owners, name, args), depth)
+            hit = self._implicit(path, owners, name, args)
+            if hit is None and name in _SAME_TYPE:
+                owner = owners[0] if owners else None
+            else:
+                owner = self._returns(hit, depth)
         else:
             owner = self._field(owners, name, depth) or self._type(path, name)
         for segment in rest:
@@ -728,9 +745,9 @@ class _JvmIndex:
             name, args = _segment(segment)
             if args is None:
                 owner = self._field([owner], name, depth) or self._nested(owner, name)
-            elif hit := self._call_on(owner, path, name, args):
+            elif hit := self._call_on(owner, path, scope, name, args):
                 owner = self._returns(hit, depth)
-            elif name != "copy":  # a data class's generated copy() keeps its type
+            elif name not in _SAME_TYPE:
                 owner = None
         return owner
 

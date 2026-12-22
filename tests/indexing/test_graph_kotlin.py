@@ -600,3 +600,76 @@ def test_should_resolve_a_nested_class_constructor() -> None:
         ("app/Test.kt:run", "app/Config.kt:Config.Writer"),
         ("app/Test.kt:run", "app/Config.kt:Config.Writer.write"),
     }
+
+
+def test_should_keep_the_receiver_type_through_apply_and_also() -> None:
+    edges = _edges(
+        {
+            "app/AccountFactory.kt": """
+            package app
+
+            class AccountFactory {
+                var tenant = ""
+                fun withTenant(id: String) = apply { tenant = id }
+                fun build() {}
+            }
+
+            fun viaApply() = AccountFactory().withTenant("t").build()
+            fun viaAlso() = AccountFactory().also { println(it) }.build()
+            """,
+        }
+    )
+
+    factory = "app/AccountFactory.kt:AccountFactory"
+    assert edges == {
+        ("app/AccountFactory.kt:viaApply", factory),
+        ("app/AccountFactory.kt:viaApply", f"{factory}.withTenant"),
+        ("app/AccountFactory.kt:viaApply", f"{factory}.build"),
+        ("app/AccountFactory.kt:viaAlso", factory),
+        ("app/AccountFactory.kt:viaAlso", f"{factory}.build"),
+    }
+
+
+def test_should_type_a_top_level_property_in_its_file() -> None:
+    edges = _edges(
+        {
+            "app/Repo.kt": """
+            package app
+
+            class Repo { fun save() {} }
+
+            val declaredRepo: Repo = Repo()
+            val inferredRepo = Repo()
+
+            fun saveDeclared() = declaredRepo.save()
+            fun saveInferred() = inferredRepo.save()
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Repo.kt:saveDeclared", "app/Repo.kt:Repo.save"),
+        ("app/Repo.kt:saveInferred", "app/Repo.kt:Repo.save"),
+    }
+
+
+def test_should_resolve_an_extension_function_declared_in_a_class() -> None:
+    edges = _edges(
+        {
+            "app/Service.kt": """
+            package app
+
+            class Log { fun merchant(): Log = this }
+
+            class Service {
+                fun handle(log: Log) = log.merchant().withPos()
+                private fun Log.withPos(): Log = this
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Service.kt:Service.handle", "app/Service.kt:Log.merchant"),
+        ("app/Service.kt:Service.handle", "app/Service.kt:Service.withPos"),
+    }

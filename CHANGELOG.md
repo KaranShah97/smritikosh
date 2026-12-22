@@ -20,7 +20,9 @@ heading is renamed to the version and a fresh `Unreleased` opens above it.
   Interfaces, enums and objects count as resolvable scopes. Receivers can be chains
   (`factory.make().save()`, `val repo = factory.make()`) typed by declared return types,
   fields inherited from another file resolve, and overloads are told apart by argument
-  count. Ambiguous calls stay unresolved. Python output is unchanged.
+  count. Kotlin builder chains through `apply`/`also`, top-level properties and
+  extension functions declared inside a class resolve too. Ambiguous calls stay
+  unresolved. Python output is unchanged.
   Re-index a Java or Kotlin repo with `--full` to pick it up.
 - `smritikosh install` writes a short agent-instruction block, rendered from the same
   source as `explore tools`, so an agent knows the index exists and how to use it.
