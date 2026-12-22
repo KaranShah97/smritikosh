@@ -37,15 +37,16 @@
   (identifier) @name .) @call
 
 ; ── typed declarations ───────────────────────────────────────────────────────
-; So `repo.save()` resolves via the receiver's declared type. `Repo<T>` is `Repo`.
+; So `repo.save()` resolves via the receiver's declared type. graph_file keeps
+; the last type argument, so `cards.get(0)` on a `List<Card>` is a `Card`.
 ; A `var` takes its initializer, typed when the call graph is resolved.
 
 (field_declaration
-  type: [(type_identifier) @type (generic_type (type_identifier) @type)]
+  type: [(type_identifier) (generic_type)] @type
   declarator: (variable_declarator name: (identifier) @var))
 
 (local_variable_declaration
-  type: [(type_identifier) @type (generic_type (type_identifier) @type)]
+  type: [(type_identifier) (generic_type)] @type
   declarator: (variable_declarator name: (identifier) @var)
   (#not-eq? @type "var"))
 
@@ -57,9 +58,9 @@
   (#eq? @_var "var"))
 
 (formal_parameter
-  type: [(type_identifier) @type (generic_type (type_identifier) @type)]
+  type: [(type_identifier) (generic_type)] @type
   name: (identifier) @var)
 
 (enhanced_for_statement
-  type: [(type_identifier) @type (generic_type (type_identifier) @type)]
+  type: [(type_identifier) (generic_type)] @type
   name: (identifier) @var)

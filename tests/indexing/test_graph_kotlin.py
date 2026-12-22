@@ -719,3 +719,46 @@ def test_should_resolve_function_references() -> None:
         (run, "app/Repo.kt:Repo"),
         (run, "app/Repo.kt:Repo.Inner.go"),
     }
+
+
+def test_should_type_elements_of_generic_containers() -> None:
+    edges = _edges(
+        {
+            "app/Service.kt": """
+            package app
+
+            import java.util.Optional
+
+            class Card {
+                fun activate() {}
+            }
+
+            interface CardRepo {
+                fun findById(id: String): Optional<Card>
+                fun findAll(): List<Card>
+            }
+
+            class Service(
+                private val repo: CardRepo,
+                private val cards: MutableList<Card>,
+            ) {
+                fun byId() = repo.findById("1").get().activate()
+                fun filtered() = repo.findAll().filter { true }.first().activate()
+                fun field() = cards.firstOrNull()?.activate()
+                fun param(byId: Map<String, Card?>) = byId.getValue("x")?.activate()
+                fun mapped() = repo.findAll().map { it }.first().activate()
+            }
+            """,
+        }
+    )
+
+    service, card = "app/Service.kt:Service", "app/Service.kt:Card.activate"
+    assert edges == {
+        (f"{service}.byId", "app/Service.kt:CardRepo.findById"),
+        (f"{service}.byId", card),
+        (f"{service}.filtered", "app/Service.kt:CardRepo.findAll"),
+        (f"{service}.filtered", card),
+        (f"{service}.field", card),
+        (f"{service}.param", card),
+        (f"{service}.mapped", "app/Service.kt:CardRepo.findAll"),
+    }

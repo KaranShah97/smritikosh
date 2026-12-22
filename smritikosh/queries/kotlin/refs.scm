@@ -47,14 +47,14 @@
   (navigation_suffix "::" (simple_identifier) @name)) @call
 
 ; ── typed declarations ───────────────────────────────────────────────────────
-; So `repo.save()` resolves via the receiver's declared type. `Repo?` is `Repo`.
+; So `repo.save()` resolves via the receiver's declared type. `Repo?` is `Repo`;
+; graph_file keeps the last type argument, so `cards.first()` is a `Card`.
 ; An untyped `val` takes its initializer, typed when the call graph is resolved.
 
 (property_declaration
   (variable_declaration
     (simple_identifier) @var
-    [(user_type (type_identifier) @type)
-     (nullable_type (user_type (type_identifier) @type))]))
+    [(user_type) @type (nullable_type (user_type) @type)]))
 
 (property_declaration
   (variable_declaration (simple_identifier) @var .)
@@ -62,10 +62,8 @@
 
 (class_parameter
   (simple_identifier) @var
-  [(user_type (type_identifier) @type)
-   (nullable_type (user_type (type_identifier) @type))])
+  [(user_type) @type (nullable_type (user_type) @type)])
 
 (parameter
   (simple_identifier) @var
-  [(user_type (type_identifier) @type)
-   (nullable_type (user_type (type_identifier) @type))])
+  [(user_type) @type (nullable_type (user_type) @type)])

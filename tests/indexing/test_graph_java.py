@@ -722,3 +722,46 @@ def test_should_resolve_method_references() -> None:
         ("app/Service.java:Service.run", "app/Service.java:Service.handle"),
         ("app/Service.java:Service.run", "app/Repo.java:Repo.audit"),
     }
+
+
+def test_should_type_elements_of_generic_containers() -> None:
+    edges = _edges(
+        {
+            "app/Service.java": """
+            package app;
+
+            import java.util.List;
+            import java.util.Optional;
+
+            class Card {
+                void activate() {}
+            }
+
+            class Repo {
+                Optional<Card> findById(String id) { return Optional.empty(); }
+                List<? extends Card> findAll() { return List.of(); }
+            }
+
+            class Service {
+                private Repo repo;
+
+                void byId() { repo.findById("1").orElseThrow().activate(); }
+                void all() { repo.findAll().stream().findFirst().get().activate(); }
+                void local() {
+                    Optional<Card> card = repo.findById("1");
+                    card.get().activate();
+                }
+            }
+            """,
+        }
+    )
+
+    service, card = "app/Service.java:Service", "app/Service.java:Card.activate"
+    assert edges == {
+        (f"{service}.byId", "app/Service.java:Repo.findById"),
+        (f"{service}.byId", card),
+        (f"{service}.all", "app/Service.java:Repo.findAll"),
+        (f"{service}.all", card),
+        (f"{service}.local", "app/Service.java:Repo.findById"),
+        (f"{service}.local", card),
+    }

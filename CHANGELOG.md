@@ -22,7 +22,9 @@ heading is renamed to the version and a fresh `Unreleased` opens above it.
   fields inherited from another file resolve, and overloads are told apart by argument
   count. Kotlin builder chains through `apply`/`also`, top-level properties and
   extension functions declared inside a class resolve too, and so do method
-  references (`repo::save`, `this::handle`, `::top`). Ambiguous calls stay
+  references (`repo::save`, `this::handle`, `::top`). A container's element is typed
+  through calls such as `get()`, `first()` and `orElseThrow()` on `Optional<Card>`
+  or `List<Card>`, and through `filter` or `stream()`. Ambiguous calls stay
   unresolved. Python output is unchanged.
   Re-index a Java or Kotlin repo with `--full` to pick it up.
 - `smritikosh install` writes a short agent-instruction block, rendered from the same

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from functools import cache
@@ -305,6 +306,21 @@ def _jvm_type_name(node: Node) -> str:
     return ".".join(p for p in parts if p)
 
 
+def _jvm_type(node: Node) -> str:
+    """A declared type with its last type argument, the element a container such
+    as `Optional<Card>`, `List<Card>` or `Map<String, Card>` yields: `List<Card>`."""
+    while node.type in ("nullable_type", "type_projection", "wildcard"):
+        if not node.named_children:
+            return ""  # `*` or `?`
+        node = node.named_children[-1]
+    name = _jvm_type_name(node)
+    arguments = [c for c in node.named_children if c.type == "type_arguments"]
+    if not (name and arguments and arguments[0].named_children):
+        return name
+    element = _jvm_type(arguments[0].named_children[-1])
+    return f"{name}<{element}>" if element else name
+
+
 _JVM_PARAMS = ("formal_parameter", "spread_parameter", "parameter", "class_parameter")
 # A reference such as `repo::save` passes no arguments of its own.
 _JVM_REFERENCES = ("method_reference", "callable_reference", "navigation_expression")
@@ -327,7 +343,7 @@ def _jvm_details(node: Node, kind: str) -> dict[str, Any]:
             returns = child
         elif child.type == "function_body":
             body = child
-    return_type = _jvm_type_name(returns) if returns else None
+    return_type = _jvm_type(returns) if returns else None
     if (
         not return_type
         and body
@@ -427,6 +443,26 @@ def _segment(segment: str) -> tuple[str, int | None]:
 # Kotlin's apply/also and a data class's generated copy() return their receiver.
 _SAME_TYPE = {"also", "apply", "copy"}
 
+# _eval's value for a container from outside the repo, such as Optional<Card>:
+# this prefix and then its element's class id.
+_ITEMS = "[]"
+# Calls on such a container that return its element; `body` is a property.
+_ELEMENT = set(
+    "first firstOrNull last lastOrNull single singleOrNull find get getOrNull"
+    " getValue getBody orElse orElseGet orElseThrow".split()
+)
+# Calls that return a container of the same elements.
+_SAME_ITEMS = set(
+    "also apply asSequence distinct filter filterNot filterNotNull findAny"
+    " findFirst reversed sorted sortedBy sortedByDescending stream toList"
+    " toMutableList toSet".split()
+)
+
+
+def _split(chain: str) -> list[str]:
+    """A chain's segments; a dot inside `<...>` belongs to a type argument."""
+    return re.split(r"\.(?![^<]*>)", chain)
+
 
 def _with_locals(
     chain: str,
@@ -490,7 +526,11 @@ def _graph_file_jvm(
         node = match["var" if "var" in match else "call"][0]
         scope = _innermost(spans, node.start_byte, node.end_byte)
         if "var" in text:
-            declared = text.get("type") or _jvm_chain(match["value"][0])
+            declared = (
+                _jvm_type(match["type"][0])
+                if "type" in match
+                else _jvm_chain(match["value"][0])
+            )
             if not declared:
                 continue
             if node.parent.type == "class_parameter" and by_id[scope].kind != "class":
@@ -723,10 +763,11 @@ class _JvmIndex:
         return hit
 
     def _eval(self, path: str, scope: str, chain: str, depth: int = 0) -> str | None:
-        """The class a receiver chain evaluates to in `scope`, or None."""
+        """The class a receiver chain evaluates to in `scope`, a container of one
+        (see _ITEMS), or None."""
         if depth > 8:
             return None
-        head, *rest = chain.split(".")
+        head, *rest = _split(chain)
         name, args = _segment(head)
         owners = self._owners(scope)
         owner: str | None
@@ -739,12 +780,21 @@ class _JvmIndex:
             else:
                 owner = self._returns(hit, depth)
         else:
-            owner = self._field(owners, name, depth) or self._type(path, name)
+            base, _, element = name.partition("<")
+            owner = self._field(owners, name, depth) or self._type(path, base)
+            if owner is None and element:  # e.g. Optional<Card>
+                item = self._eval(path, scope, element[:-1], depth + 1)
+                owner = item and _ITEMS + item
         for segment in rest:
             if owner is None:
                 return None
             name, args = _segment(segment)
-            if args is None:
+            if owner.startswith(_ITEMS):
+                if name in _ELEMENT if args is not None else name == "body":
+                    owner = owner.removeprefix(_ITEMS)
+                elif name not in _SAME_ITEMS:
+                    owner = None
+            elif args is None:
                 owner = self._field([owner], name, depth) or self._nested(owner, name)
             elif hit := self._call_on(owner, path, scope, name, args):
                 owner = self._returns(hit, depth)
