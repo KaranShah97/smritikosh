@@ -274,6 +274,31 @@ def test_should_pick_the_extension_function_for_the_receiver_type() -> None:
     assert edges == {("app/ext.kt:run", "app/ext.kt:request@8")}
 
 
+def test_should_type_a_local_by_the_left_side_of_an_elvis() -> None:
+    edges = _edges(
+        {
+            "app/Repo.kt": """
+            package app
+
+            class Card {
+                fun close() {}
+            }
+
+            class Repo {
+                fun find(): Card? = null
+            }
+
+            fun run(repo: Repo) {
+                val card = repo.find() ?: throw IllegalStateException()
+                card.close()
+            }
+            """,
+        }
+    )
+
+    assert ("app/Repo.kt:run", "app/Repo.kt:Card.close") in edges
+
+
 def test_should_resolve_a_kotlin_call_into_a_java_class() -> None:
     edges = _edges(
         {

@@ -505,7 +505,8 @@ def _jvm_chain(node: Node) -> str | None:
         return text
     if kind in ("this", "super", "this_expression", "super_expression"):
         return text if text in ("this", "super") else None
-    if kind in ("parenthesized_expression", "postfix_expression"):  # `(x)`, `x!!`
+    # `(x)`, `x!!`, `x ?: throw E()`
+    if kind in ("parenthesized_expression", "postfix_expression", "elvis_expression"):
         return _jvm_chain(node.named_children[0]) if node.named_children else None
     if kind == "field_access":
         head = _jvm_chain(node.child_by_field_name("object"))
