@@ -708,8 +708,11 @@ def _resolve_jvm(
     edges: list[Edge] = []
     for call in calls:
         target = index.target(call)
-        if target is not None:
-            edges.append(Edge(call.scope, target, call.path, call.line))
+        if target is None:
+            continue
+        edges.append(Edge(call.scope, target, call.path, call.line))
+        if impl := index.implementation(target):
+            edges.append(Edge(call.scope, impl, call.path, call.line))
     return edges
 
 
@@ -766,6 +769,29 @@ class _JvmIndex:
                 same = self.fields.get((s.id, name), declared) == declared
                 self.fields[(s.id, name)] = declared if same else None
         self.orders: dict[str, list[str] | None] = {}
+        self.subtypes: dict[str, list[str]] = defaultdict(list)
+        for cls in self.bases:
+            seen: set[str] = set()
+            stack = list(self.bases[cls])
+            while stack:
+                base = stack.pop()
+                if base in self.bases and base not in seen:
+                    seen.add(base)
+                    self.subtypes[base].append(cls)
+                    stack += self.bases[base]
+
+    def implementation(self, target: str) -> str | None:
+        method = self.symbols[target]
+        if not method.abstract:
+            return None
+        found = [
+            m
+            for sub in self.subtypes.get(method.parent or "", [])
+            for m in self.members.get((sub, method.name), [])
+            if not self.symbols[m].abstract
+            and self.symbols[m].max_args == method.max_args
+        ]
+        return _one(found)
 
     def _supertype(self, path: str, name: str) -> str | None:
         if "." in name:

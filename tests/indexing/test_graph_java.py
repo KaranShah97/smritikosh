@@ -477,6 +477,76 @@ def test_should_not_guess_a_name_declared_with_two_types_in_one_method() -> None
     assert edges == set()
 
 
+def test_should_follow_an_interface_call_to_its_only_implementation() -> None:
+    edges = _edges(
+        {
+            "app/Repo.java": """
+            package app;
+
+            interface Repo { void save(); }
+            """,
+            "app/SqlRepo.java": """
+            package app;
+
+            class SqlRepo implements Repo {
+                public void save() {}
+            }
+            """,
+            "app/Service.java": """
+            package app;
+
+            class Service {
+                void run(Repo repo) {
+                    repo.save();
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Service.java:Service.run", "app/Repo.java:Repo.save"),
+        ("app/Service.java:Service.run", "app/SqlRepo.java:SqlRepo.save"),
+    }
+
+
+def test_should_stop_at_the_interface_when_several_classes_implement_it() -> None:
+    edges = _edges(
+        {
+            "app/Repo.java": """
+            package app;
+
+            interface Repo { void save(); }
+            """,
+            "app/SqlRepo.java": """
+            package app;
+
+            class SqlRepo implements Repo {
+                public void save() {}
+            }
+            """,
+            "app/MemRepo.java": """
+            package app;
+
+            class MemRepo implements Repo {
+                public void save() {}
+            }
+            """,
+            "app/Service.java": """
+            package app;
+
+            class Service {
+                void run(Repo repo) {
+                    repo.save();
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {("app/Service.java:Service.run", "app/Repo.java:Repo.save")}
+
+
 def test_should_resolve_a_static_import() -> None:
     edges = _edges(
         {

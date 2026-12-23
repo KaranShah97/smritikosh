@@ -887,3 +887,35 @@ def test_should_type_lambda_parameters() -> None:
         (f"{service}.scoped", f"{card}.activate"),
         (f"{service}.local", f"{card}.activate"),
     }
+
+
+def test_should_follow_an_interface_call_to_its_only_implementation() -> None:
+    edges = _edges(
+        {
+            "app/Repo.kt": """
+            package app
+
+            interface Repo {
+                fun save(force: Boolean = false)
+            }
+
+            class SqlRepo : Repo {
+                override fun save(force: Boolean) {}
+            }
+            """,
+            "app/Service.kt": """
+            package app
+
+            class Service(private val repo: Repo) {
+                fun run() {
+                    repo.save()
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Service.kt:Service.run", "app/Repo.kt:Repo.save"),
+        ("app/Service.kt:Service.run", "app/Repo.kt:SqlRepo.save"),
+    }
