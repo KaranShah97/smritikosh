@@ -455,6 +455,9 @@ def _jvm_details(node: Node, kind: str) -> dict[str, Any]:
         "return_type": return_type or None,
         "min_args": fewest,
         "max_args": most,
+        "abstract": node.type in ("method_declaration", "function_declaration")
+        and body is None
+        and node.child_by_field_name("body") is None,
     }
 
 

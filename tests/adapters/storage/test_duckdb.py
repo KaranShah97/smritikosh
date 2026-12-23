@@ -409,6 +409,7 @@ def test_replace_graph_replaces_the_rows_of_that_path_only(
 def test_load_graph_round_trips_every_field(adapter: DuckDBAdapter) -> None:
     graph = _graph("a.py", "run")
     graph[0][0].parent = "a.py:Owner"
+    graph[0][0].abstract = True
 
     adapter.replace_graph("a.py", *graph)
 

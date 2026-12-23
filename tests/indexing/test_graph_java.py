@@ -48,6 +48,28 @@ def test_should_emit_one_symbol_for_an_enum() -> None:
     assert color == [("Color.java:Color", "class")]
 
 
+def test_should_mark_methods_without_a_body_as_abstract() -> None:
+    symbols, _, _ = _graph(
+        "Repo.java",
+        """
+        interface Repo {
+            void save();
+            default void flush() {}
+        }
+
+        abstract class Base {
+            abstract void load();
+            Base() {}
+        }
+        """,
+    )
+
+    assert {s.id for s in symbols if s.abstract} == {
+        "Repo.java:Repo.save",
+        "Repo.java:Base.load",
+    }
+
+
 def test_should_treat_an_interface_as_a_class() -> None:
     symbols, _, _ = _graph(
         "Store.java",

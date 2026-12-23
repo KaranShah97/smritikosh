@@ -46,6 +46,7 @@ class Symbol:
     fields: list[str] = field(default_factory=list)
     min_args: int = 0
     max_args: int | None = None  # None: unbounded or unknown
+    abstract: bool = False
 
 
 @dataclass

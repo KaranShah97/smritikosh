@@ -112,6 +112,7 @@ class DuckDBAdapter(StorageAdapter):
             ("symbols", "fields TEXT[] DEFAULT []"),
             ("symbols", "min_args INTEGER DEFAULT 0"),
             ("symbols", "max_args INTEGER"),
+            ("symbols", "abstract BOOLEAN DEFAULT false"),
             ("calls", "args INTEGER"),
         ):
             self.con.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column}")

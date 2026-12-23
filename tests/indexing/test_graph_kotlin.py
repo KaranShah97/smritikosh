@@ -16,6 +16,23 @@ def test_should_treat_an_object_as_a_class() -> None:
     assert config == [("Config.kt:Config", "class")]
 
 
+def test_should_mark_functions_without_a_body_as_abstract() -> None:
+    symbols, _, _ = _graph(
+        "Repo.kt",
+        """
+        interface Repo {
+            fun save()
+            fun flush() {}
+            fun size(): Int = 0
+        }
+
+        class SqlRepo(val size: Int)
+        """,
+    )
+
+    assert {s.id for s in symbols if s.abstract} == {"Repo.kt:Repo.save"}
+
+
 def test_should_emit_one_symbol_for_an_enum() -> None:
     symbols, _, _ = _graph(
         "Color.kt",
