@@ -519,12 +519,15 @@ def _jvm_chain(node: Node) -> str | None:
         )
         return head and name and f"{head}.{name}"
     if kind == "method_invocation":
-        call = f"{node.child_by_field_name('name').text.decode()}({_jvm_args(node)})"
+        name = node.child_by_field_name("name").text.decode()
         receiver = node.child_by_field_name("object")
-        if receiver is None:
-            return call
-        head = _jvm_chain(receiver)
-        return head and f"{head}.{call}"
+        head = _jvm_chain(receiver) if receiver is not None else None
+        if receiver is not None and not head:
+            return None
+        if _returns_arg(name, head) and (arg := _jvm_first_arg(node)):
+            return _jvm_chain(arg)
+        call = f"{name}({_jvm_args(node)})"
+        return f"{head}.{call}" if head else call
     if kind == "object_creation_expression":
         name = _jvm_type_name(node.child_by_field_name("type")).rpartition(".")[2]
         return name and f"{name}({_jvm_args(node)})"
@@ -536,8 +539,35 @@ def _jvm_chain(node: Node) -> str | None:
             if types and types[0].named_children:
                 return _jvm_type(types[0].named_children[0]) or None
         if callee and not callee.endswith(")"):
+            head, _, name = callee.rpartition(".")
+            if _returns_arg(name, head) and (arg := _jvm_first_arg(node)):
+                return _jvm_chain(arg)
             return f"{callee}({_jvm_args(node)})"
     return None
+
+
+def _returns_arg(name: str, receiver: str | None) -> bool:
+    last = _split(receiver)[-1] if receiver else ""
+    return name in _RETURNS_ARG and last in ("", "Mockito")
+
+
+def _jvm_first_arg(call: Node) -> Node | None:
+    if call.type == "method_invocation":
+        arguments = call.child_by_field_name("arguments")
+        nodes = arguments.named_children if arguments else []
+    else:
+        values = [
+            c
+            for c in call.named_children[-1].named_children
+            if c.type == "value_arguments"
+        ]
+        nodes = values[0].named_children if values else []
+    nodes = [n for n in nodes if n.type not in _JVM_COMMENTS]
+    if not nodes:
+        return None
+    if nodes[0].type == "value_argument":  # a labelled `exactly = 1` has two
+        return nodes[0].named_children[0] if len(nodes[0].named_children) == 1 else None
+    return nodes[0]
 
 
 def _segment(segment: str) -> tuple[str, int | None]:
@@ -550,6 +580,8 @@ def _segment(segment: str) -> tuple[str, int | None]:
 _SAME_TYPE = {"also", "apply", "copy"}
 # Mock factories such as mockk<Repo>() return their type argument.
 _MOCKS = {"mock", "mockk", "spy", "spyk"}
+# Mockito's verify(mock) returns the mock.
+_RETURNS_ARG = {"verify"}
 
 # _eval's value for a container from outside the repo, such as Optional<Card>:
 # a prefix and then its element's class id. A map's element is its value type,

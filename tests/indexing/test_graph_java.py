@@ -953,3 +953,37 @@ def test_should_type_lambda_parameters() -> None:
         (f"{service}.optional", activate),
         (f"{service}.block", activate),
     }
+
+
+def test_should_see_through_mockito_to_the_mock() -> None:
+    edges = _edges(
+        {
+            "app/Repo.java": """
+            package app;
+
+            class Repo {
+                void save(int id) {}
+                void drop(int id) {}
+                void reset(int id) {}
+            }
+            """,
+            "app/RepoTest.java": """
+            package app;
+
+            class RepoTest {
+                private Repo repo;
+
+                void saves() {
+                    verify(repo, times(1)).save(1);
+                    Mockito.verify(repo).drop(1);
+                    server.verify(repo).reset(1);
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/RepoTest.java:RepoTest.saves", "app/Repo.java:Repo.save"),
+        ("app/RepoTest.java:RepoTest.saves", "app/Repo.java:Repo.drop"),
+    }
