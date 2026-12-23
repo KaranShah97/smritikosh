@@ -530,6 +530,11 @@ def _jvm_chain(node: Node) -> str | None:
         return name and f"{name}({_jvm_args(node)})"
     if kind == "call_expression":
         callee = _jvm_chain(node.named_children[0])
+        if callee in _MOCKS:
+            suffix = node.named_children[-1]
+            types = [c for c in suffix.named_children if c.type == "type_arguments"]
+            if types and types[0].named_children:
+                return _jvm_type(types[0].named_children[0]) or None
         if callee and not callee.endswith(")"):
             return f"{callee}({_jvm_args(node)})"
     return None
@@ -543,6 +548,8 @@ def _segment(segment: str) -> tuple[str, int | None]:
 
 # Kotlin's apply/also and a data class's generated copy() return their receiver.
 _SAME_TYPE = {"also", "apply", "copy"}
+# Mock factories such as mockk<Repo>() return their type argument.
+_MOCKS = {"mock", "mockk", "spy", "spyk"}
 
 # _eval's value for a container from outside the repo, such as Optional<Card>:
 # a prefix and then its element's class id. A map's element is its value type,

@@ -919,3 +919,31 @@ def test_should_follow_an_interface_call_to_its_only_implementation() -> None:
         ("app/Service.kt:Service.run", "app/Repo.kt:Repo.save"),
         ("app/Service.kt:Service.run", "app/Repo.kt:SqlRepo.save"),
     }
+
+
+def test_should_type_a_mock_by_its_type_argument() -> None:
+    edges = _edges(
+        {
+            "app/Repo.kt": """
+            package app
+
+            class Repo {
+                fun save() {}
+            }
+            """,
+            "app/RepoTest.kt": """
+            package app
+
+            class RepoTest {
+                private val repo = mockk<Repo>()
+
+                fun saves() {
+                    every { repo.save() } returns Unit
+                    verify(exactly = 1) { repo.save() }
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {("app/RepoTest.kt:RepoTest.saves", "app/Repo.kt:Repo.save")}
