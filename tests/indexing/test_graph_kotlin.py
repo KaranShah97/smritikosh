@@ -252,6 +252,28 @@ def test_should_resolve_an_extension_function_call() -> None:
     assert ("app/ext.kt:run", "app/ext.kt:save") in edges
 
 
+def test_should_pick_the_extension_function_for_the_receiver_type() -> None:
+    edges = _edges(
+        {
+            "app/ext.kt": """
+            package app
+
+            class Card
+            class Bank
+
+            fun Card.request(id: Int) {}
+            fun Bank.request(id: Int) {}
+
+            fun run(bank: Bank) {
+                bank.request(1)
+            }
+            """,
+        }
+    )
+
+    assert edges == {("app/ext.kt:run", "app/ext.kt:request@8")}
+
+
 def test_should_resolve_a_kotlin_call_into_a_java_class() -> None:
     edges = _edges(
         {

@@ -972,7 +972,7 @@ class _JvmIndex:
                 members = self.members.get((cls, name), [])
                 if ids := [i for i in members if self.extends.get(i) in order]:
                     return self._pick(ids, args)
-            return self._package_func(path, name, args)
+            return self._package_func(path, name, args, order)
         return hit
 
     def _eval(self, path: str, scope: str, chain: str, depth: int = 0) -> str | None:
@@ -1054,8 +1054,11 @@ class _JvmIndex:
             return self._eval(symbol.path, symbol.id, symbol.return_type, depth + 1)
         return None
 
-    def _package_func(self, path: str, name: str, args: int | None) -> str | None:
-        """A Kotlin top-level function: imported by name, else same package or `.*`."""
+    def _package_func(
+        self, path: str, name: str, args: int | None, receiver: list[str] | None = None
+    ) -> str | None:
+        """A Kotlin top-level function: imported by name, else same package or `.*`.
+        With a receiver, extensions on its types come first."""
         imported = self.imports.get((path, name))
         packages = (
             [imported]
@@ -1064,6 +1067,9 @@ class _JvmIndex:
         )
         for package in packages:
             if matches := self.pkg_funcs.get((package, name)):
+                if receiver:
+                    on = [m for m in matches if self.extends.get(m) in receiver]
+                    matches = on or matches
                 return self._pick(matches, args)
         return None
 
