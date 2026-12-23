@@ -29,7 +29,10 @@ heading is renamed to the version and a fresh `Unreleased` opens above it.
   members of the enclosing class. A lambda's single parameter (`it`, `card ->`) is
   typed as the element of the container it iterates, or as the receiver for `let`
   and `also`. A call into an interface or abstract method also links to its
-  implementation when exactly one class provides it. Ambiguous calls stay unresolved.
+  implementation when exactly one class provides it. Casts (`x as Card`, `(Card) x`),
+  `x ?: y`, and mocks from `mockk<Repo>()`, `spyk(repo)`, `verify(repo)` and
+  `doThrow(e).when(repo)` are typed, and a top-level extension function is picked by
+  its receiver type. Ambiguous calls stay unresolved.
   Python output is unchanged.
   Re-index a Java or Kotlin repo with `--full` to pick it up.
 - `smritikosh install` writes a short agent-instruction block, rendered from the same
