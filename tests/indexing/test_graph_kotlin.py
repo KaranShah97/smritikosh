@@ -947,3 +947,36 @@ def test_should_type_a_mock_by_its_type_argument() -> None:
     )
 
     assert edges == {("app/RepoTest.kt:RepoTest.saves", "app/Repo.kt:Repo.save")}
+
+
+def test_should_see_through_verify_and_spyk_to_the_mock() -> None:
+    edges = _edges(
+        {
+            "app/Repo.kt": """
+            package app
+
+            class Repo {
+                fun save() {}
+                fun drop() {}
+            }
+            """,
+            "app/RepoTest.kt": """
+            package app
+
+            class RepoTest {
+                private val repo = spyk(Repo())
+
+                fun saves() {
+                    repo.save()
+                    verify(repo, times(1)).drop()
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/RepoTest.kt:RepoTest", "app/Repo.kt:Repo"),
+        ("app/RepoTest.kt:RepoTest.saves", "app/Repo.kt:Repo.save"),
+        ("app/RepoTest.kt:RepoTest.saves", "app/Repo.kt:Repo.drop"),
+    }

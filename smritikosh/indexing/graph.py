@@ -580,8 +580,8 @@ def _segment(segment: str) -> tuple[str, int | None]:
 _SAME_TYPE = {"also", "apply", "copy"}
 # Mock factories such as mockk<Repo>() return their type argument.
 _MOCKS = {"mock", "mockk", "spy", "spyk"}
-# Mockito's verify(mock) returns the mock.
-_RETURNS_ARG = {"verify"}
+# Mockito's verify(mock) and spy(obj) return their argument.
+_RETURNS_ARG = {"spy", "spyk", "verify"}
 
 # _eval's value for a container from outside the repo, such as Optional<Card>:
 # a prefix and then its element's class id. A map's element is its value type,
