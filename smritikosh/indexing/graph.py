@@ -548,7 +548,9 @@ def _jvm_chain(node: Node) -> str | None:
 
 def _returns_arg(name: str, receiver: str | None) -> bool:
     last = _split(receiver)[-1] if receiver else ""
-    return name in _RETURNS_ARG and last in ("", "Mockito")
+    if name in _RETURNS_ARG:
+        return last in ("", "Mockito")
+    return name in _STUBS and re.fullmatch(r"do[A-Z]\w*\(\d+\)", last) is not None
 
 
 def _jvm_first_arg(call: Node) -> Node | None:
@@ -580,8 +582,9 @@ def _segment(segment: str) -> tuple[str, int | None]:
 _SAME_TYPE = {"also", "apply", "copy"}
 # Mock factories such as mockk<Repo>() return their type argument.
 _MOCKS = {"mock", "mockk", "spy", "spyk"}
-# Mockito's verify(mock) and spy(obj) return their argument.
+# Mockito's verify(mock), spy(obj) and doThrow(e).when(mock) return the mock.
 _RETURNS_ARG = {"spy", "spyk", "verify"}
+_STUBS = {"when", "`when`", "whenever"}
 
 # _eval's value for a container from outside the repo, such as Optional<Card>:
 # a prefix and then its element's class id. A map's element is its value type,

@@ -964,6 +964,7 @@ def test_should_see_through_mockito_to_the_mock() -> None:
             class Repo {
                 void save(int id) {}
                 void drop(int id) {}
+                void load(int id) {}
                 void reset(int id) {}
             }
             """,
@@ -976,6 +977,7 @@ def test_should_see_through_mockito_to_the_mock() -> None:
                 void saves() {
                     verify(repo, times(1)).save(1);
                     Mockito.verify(repo).drop(1);
+                    doThrow(new RuntimeException()).when(repo).load(1);
                     server.verify(repo).reset(1);
                 }
             }
@@ -986,4 +988,5 @@ def test_should_see_through_mockito_to_the_mock() -> None:
     assert edges == {
         ("app/RepoTest.java:RepoTest.saves", "app/Repo.java:Repo.save"),
         ("app/RepoTest.java:RepoTest.saves", "app/Repo.java:Repo.drop"),
+        ("app/RepoTest.java:RepoTest.saves", "app/Repo.java:Repo.load"),
     }
