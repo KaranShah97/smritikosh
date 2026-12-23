@@ -990,3 +990,28 @@ def test_should_see_through_mockito_to_the_mock() -> None:
         ("app/RepoTest.java:RepoTest.saves", "app/Repo.java:Repo.drop"),
         ("app/RepoTest.java:RepoTest.saves", "app/Repo.java:Repo.load"),
     }
+
+
+def test_should_type_a_cast_by_its_target() -> None:
+    edges = _edges(
+        {
+            "app/Card.java": """
+            package app;
+
+            class Card {
+                void close() {}
+            }
+            """,
+            "app/Service.java": """
+            package app;
+
+            class Service {
+                void run(Object x) {
+                    ((Card) x).close();
+                }
+            }
+            """,
+        }
+    )
+
+    assert edges == {("app/Service.java:Service.run", "app/Card.java:Card.close")}

@@ -299,6 +299,32 @@ def test_should_type_a_local_by_the_left_side_of_an_elvis() -> None:
     assert ("app/Repo.kt:run", "app/Repo.kt:Card.close") in edges
 
 
+def test_should_type_a_cast_by_its_target() -> None:
+    edges = _edges(
+        {
+            "app/Card.kt": """
+            package app
+
+            class Card {
+                fun close() {}
+                fun open() {}
+            }
+
+            fun run(x: Any) {
+                val card = x as? Card
+                card?.close()
+                val opened = (x as Card).open()
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Card.kt:run", "app/Card.kt:Card.close"),
+        ("app/Card.kt:run", "app/Card.kt:Card.open"),
+    }
+
+
 def test_should_resolve_a_kotlin_call_into_a_java_class() -> None:
     edges = _edges(
         {

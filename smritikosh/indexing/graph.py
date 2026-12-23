@@ -508,6 +508,10 @@ def _jvm_chain(node: Node) -> str | None:
     # `(x)`, `x!!`, `x ?: throw E()`
     if kind in ("parenthesized_expression", "postfix_expression", "elvis_expression"):
         return _jvm_chain(node.named_children[0]) if node.named_children else None
+    if kind == "as_expression":  # `x as Card`
+        return _jvm_type(node.named_children[-1]) or None
+    if kind == "cast_expression":  # `(Card) x`
+        return _jvm_type(node.child_by_field_name("type")) or None
     if kind == "field_access":
         head = _jvm_chain(node.child_by_field_name("object"))
         field_name = node.child_by_field_name("field").text.decode()
