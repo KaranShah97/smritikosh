@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 
 @dataclass
@@ -38,15 +38,10 @@ class Symbol:
     start_line: int
     end_line: int
     parent: str | None
-    # Supertypes of a class; for a Kotlin extension function, its receiver type.
-    bases: list[str] = field(default_factory=list)
-    # A type name, or on the JVM a receiver chain like `Repo(0)` (see Call).
-    return_type: str | None = None
-    # A JVM class's fields as `name:type`, the type in return_type's form.
-    fields: list[str] = field(default_factory=list)
-    min_args: int = 0
-    max_args: int | None = None  # None: unbounded or unknown
-    abstract: bool = False
+    #: Resolution hints owned by the language graph that wrote them, e.g.
+    #: ``{"bases": ["Base"], "returns": "Repo", "traits": ["abstract"]}``.
+    #: Shared key names are documented on ``LanguageGraph``.
+    facts: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -58,7 +53,23 @@ class Call:
     receiver: str | None
     name: str
     line: int
+    column: int = 0
+    display: str = ""
+    # JVM: the number of arguments, or None for a method reference such as `repo::save`.
     args: int | None = None
+
+
+@dataclass
+class CallSite:
+    """One source occurrence, regardless of the number of dispatch targets."""
+
+    caller: str
+    line: int
+    column: int
+    name: str
+    status: Literal["resolved_internal", "possible", "unresolved_internal", "unknown"]
+    reason: str
+    targets: list[str]
 
 
 @dataclass
@@ -75,6 +86,7 @@ class Edge:
     dst: str
     path: str
     line: int
+    possible: bool = False
 
 
 @dataclass

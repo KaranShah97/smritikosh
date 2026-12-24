@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
-from smritikosh.models import Call, Chunk, Edge, Import, SourceFile, Symbol
+from smritikosh.models import Call, CallSite, Chunk, Edge, Import, SourceFile, Symbol
 
 __all__ = ["StorageAdapter"]
 
@@ -73,8 +73,10 @@ class StorageAdapter(ABC):
         """Return every stored symbol, call and import."""
 
     @abstractmethod
-    def replace_edges(self, edges: list[Edge]) -> None:
-        """Replace all resolved call edges."""
+    def replace_edges(
+        self, edges: list[Edge], *, sites: list[CallSite] | None = None
+    ) -> None:
+        """Replace resolved edges and their per-occurrence diagnostics together."""
 
     # ------------------------------------------------------------------ reset
 

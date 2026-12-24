@@ -113,7 +113,7 @@ class _Storage:
     def load_graph(self):
         return [], [], []
 
-    def replace_edges(self, edges) -> None: ...
+    def replace_edges(self, edges, *, sites=None) -> None: ...
 
 
 class _LexicalStore:
@@ -503,6 +503,37 @@ def test_build_index_re_resolves_calls_from_unchanged_files(tmp_path: Path) -> N
     (tmp_path / "util.py").write_text("def assist(): pass\n")
     build_index(str(tmp_path), embedder=_Embedder(), storage=storage, vector_store=vs)
     assert _edges(con) == set()
+
+
+def test_incremental_index_rebinds_imported_instances(tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text("from lib import repo\ndef run(): repo.save()\n")
+    classes = "class A:\n    def save(self): ...\nclass B:\n    def save(self): ...\n"
+    with duckdb.connect(":memory:") as con:
+        storage = DuckDBAdapter(con=con)
+        for kind in ("A", "B"):
+            (tmp_path / "lib.py").write_text(classes + f"repo = {kind}()\n")
+            build_index(str(tmp_path), embedder=_Embedder(), storage=storage)
+            assert _edges(con) == {("app.py:run", f"lib.py:{kind}.save")}
+
+
+def test_incremental_index_drops_ignored_copy_and_restores_call(tmp_path: Path) -> None:
+    (tmp_path / "lib.py").write_text("def helper(): pass\n")
+    (tmp_path / "app.py").write_text("from lib import helper\ndef run(): helper()\n")
+    copy = tmp_path / "copies/worktree/lib.py"
+    copy.parent.mkdir(parents=True)
+    copy.write_text("def helper(): pass\n")
+    con = duckdb.connect(":memory:")
+    storage = DuckDBAdapter(con=con)
+    vs = DuckDBVectorStore(con=con)
+    build_index(str(tmp_path), embedder=_Embedder(), storage=storage, vector_store=vs)
+    stale = storage.get_chunk_ids_for_file("copies/worktree/lib.py")
+    assert stale and not _edges(con)
+
+    (tmp_path / ".gitignore").write_text("/copies/*\n")
+    build_index(str(tmp_path), embedder=_Embedder(), storage=storage, vector_store=vs)
+    assert "copies/worktree/lib.py" not in storage.get_all_file_paths()
+    assert not any(vs.exists(chunk_id) for chunk_id in stale)
+    assert _edges(con) == {("app.py:run", "lib.py:helper")}
 
 
 def test_build_index_drops_edges_of_a_deleted_file(tmp_path: Path) -> None:

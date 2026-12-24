@@ -30,7 +30,9 @@ def test_should_mark_functions_without_a_body_as_abstract() -> None:
         """,
     )
 
-    assert {s.id for s in symbols if s.abstract} == {"Repo.kt:Repo.save"}
+    assert {s.id for s in symbols if "abstract" in s.facts.get("traits", [])} == {
+        "Repo.kt:Repo.save"
+    }
 
 
 def test_should_emit_one_symbol_for_an_enum() -> None:

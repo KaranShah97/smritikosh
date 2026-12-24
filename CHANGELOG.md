@@ -11,6 +11,19 @@ heading is renamed to the version and a fresh `Unreleased` opens above it.
 
 ### Added
 
+- `explore impact --call-sites` exports direct Python calls as JSON, with source
+  positions, confirmed and possible targets, unresolved internal calls and unknown
+  receivers. External calls are omitted. `unresolved` now counts internal misses
+  in the caller (`--direction out`), not unrelated uses of a name across the repo.
+  Add `--class-helpers` to get `class_helpers`, a mapping from method IDs to
+  the methods they reach through confirmed calls within the same declaring class.
+  `explore tools` lists `--call-sites` and `--include-possible`.
+- Python `explore impact` follows inherited methods, `super()` and
+  `super(Class, self)`, local and
+  injected instances, typed returns, fluent chains, typed loop elements, shared
+  module instances, and unpacked or awaited results. Run `smritikosh index`
+  again on existing repositories. Use `--include-possible` to see candidate
+  factory implementations; paths through them are marked `possible`.
 - `explore impact` now works for Java and Kotlin. A `queries/<lang>/refs.scm` and a
   per-language resolver turn their calls and imports into graph edges: calls via `this`,
   `super`, inherited methods, and on typed fields, parameters and locals scoped to each
@@ -39,6 +52,14 @@ heading is renamed to the version and a fresh `Unreleased` opens above it.
   source as `explore tools`, so an agent knows the index exists and how to use it.
   `smritikosh uninstall` removes it. It writes `AGENTS.md`, a Cursor rule at
   `.cursor/rules/smritikosh.mdc`, and a `CLAUDE.md` block.
+
+### Fixed
+
+- `explore impact` no longer links a call to a same-named module-level function,
+  instance or import when the name is a parameter, lambda parameter, comprehension
+  variable, `with`/`except ... as` target, walrus name or tuple loop target.
+- Indexing no longer descends into directories excluded by the repository's
+  root `.gitignore`. A normal re-index removes previously indexed copies.
 
 ## [1.0.1] - 2026-11-18
 

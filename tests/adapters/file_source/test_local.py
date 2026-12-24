@@ -1,6 +1,9 @@
 """Tests for the local filesystem file source."""
 
+import os
 from pathlib import Path
+
+import pytest
 
 from smritikosh.adapters.file_source.local import LocalFileSource
 
@@ -48,3 +51,40 @@ def test_should_apply_gitignore_patterns(tmp_path: Path) -> None:
 
 def test_should_ignore_nothing_when_gitignore_absent(tmp_path: Path) -> None:
     assert LocalFileSource(str(tmp_path)).is_ignored("anything.py") is False
+
+
+def test_walk_prunes_ignored_directories_before_listing_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path, ".gitignore", "/.claude/*\n!/.claude/settings.json\ncache/\n")
+    for rel in (
+        ".claude/settings.json",
+        ".claude/worktrees/copy/app.py",
+        "src/cache/x.py",
+    ):
+        _write(tmp_path, rel)
+    _write(tmp_path, "src/app.py")
+    excluded = {tmp_path / ".claude/worktrees", tmp_path / "src/cache"}
+    scandir = os.scandir
+
+    def checked_scandir(path):
+        assert Path(path) not in excluded, f"descended into ignored directory {path}"
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", checked_scandir)
+    assert list(LocalFileSource(str(tmp_path)).iter_paths()) == [
+        ".claude/settings.json",
+        ".gitignore",
+        "src/app.py",
+    ]
+
+
+def test_walk_preserves_exceptions_below_nonignored_parents(tmp_path: Path) -> None:
+    _write(tmp_path, ".gitignore", "output/**\n!output/open/\n!output/open/keep.py\n")
+    for rel in ("output/open/keep.py", "output/open/drop.py", "output/closed/copy.py"):
+        _write(tmp_path, rel)
+    source = LocalFileSource(str(tmp_path))
+    assert [p for p in source.iter_paths() if not source.is_ignored(p)] == [
+        ".gitignore",
+        "output/open/keep.py",
+    ]

@@ -142,9 +142,16 @@ class SourceReader(ABC):
         direction: Literal["in", "out"] = "in",
         depth: int = 1,
         limit: int = 200,
+        include_possible: bool = False,
     ) -> list[ImpactRow]:
-        """Walk call edges into (callers) or out of (callees) a symbol."""
+        """Walk call edges, optionally including paths through factory choices."""
 
     @abstractmethod
-    def unresolved_calls(self, symbol_id: str) -> int:
-        """Count calls with the symbol's name that resolved to nothing."""
+    def unresolved_calls(self, symbol_id: str) -> int | None:
+        """Count unresolved internal sites in this caller, if indexed."""
+
+    def call_sites(
+        self, caller: str | None = None, *, class_helpers: bool = False
+    ) -> dict[str, object]:
+        """Export direct calls, symbol outlines and optional same-class helpers."""
+        raise NotImplementedError

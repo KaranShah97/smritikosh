@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict
 
 import click
@@ -152,6 +153,7 @@ def _impact_payload(
     unresolved: int | None,
     truncated: bool,
 ) -> dict[str, object]:
+    show_possible = any(row.possible for row in rows)
     payload: dict[str, object] = {
         "target": {
             "symbol": target.id,
@@ -168,6 +170,7 @@ def _impact_payload(
                 "call_lines": "|".join(str(line) for line in row.call_lines),
                 "start_line": row.start_line,
                 "end_line": row.end_line,
+                **({"possible": row.possible} if show_possible else {}),
             }
             for row in rows
         ],
@@ -195,14 +198,17 @@ def _echo_impact_prose(
         click.echo(f"No {label} found.")
     for row in rows:
         lines: str = ",".join(str(line) for line in row.call_lines)
+        qualifier = " (possible)" if row.possible else ""
         click.echo(
             f"  {row.depth}  {row.call_path}:{lines}  "
-            f"{row.symbol}  {row.start_line}-{row.end_line}"
+            f"{row.symbol}  {row.start_line}-{row.end_line}{qualifier}"
         )
     if truncated:
         click.echo(f"Showing the first {MAX_IMPACT_ROWS} rows.")
     if unresolved:
-        click.echo(f"{unresolved} calls named {target.name} could not be resolved.")
+        click.echo(
+            f"{unresolved} internal calls in {target.name} could not be resolved."
+        )
 
 
 def _tools_payload() -> dict[str, object]:
@@ -256,10 +262,23 @@ def _tools_payload() -> dict[str, object]:
                 "purpose": "List callers or callees of a definition.",
                 "usage": (
                     "smritikosh explore impact NAME [--direction in|out] "
-                    "[--depth N] [--db-path PATH]"
+                    "[--depth N] [--include-possible] [--db-path PATH]"
                 ),
                 "returns": (
-                    "TOON rows: depth,symbol,call_path,call_lines,start_line,end_line"
+                    "TOON rows: depth,symbol,call_path,call_lines,start_line,"
+                    "end_line[,possible]"
+                ),
+            },
+            {
+                "name": "impact",
+                "purpose": "Export direct calls with resolution status as JSON.",
+                "usage": (
+                    "smritikosh explore impact [NAME] --call-sites "
+                    "[--class-helpers] [--db-path PATH]"
+                ),
+                "returns": (
+                    "JSON: files,symbols,sites[caller,line,column,name,status,"
+                    "reason,targets],truncated[,class_helpers]"
                 ),
             },
         ],
@@ -340,6 +359,11 @@ def _echo_tools_prose() -> None:
     click.echo("List the callers (in) or callees (out) of a definition:")
     click.echo(
         "   smritikosh explore impact NAME [--direction in|out] [--depth N] "
+        "[--include-possible] [--db-path PATH]"
+    )
+    click.echo("Export direct calls with their resolution status as JSON:")
+    click.echo(
+        "   smritikosh explore impact [NAME] --call-sites [--class-helpers] "
         "[--db-path PATH]"
     )
     click.echo()
@@ -580,7 +604,24 @@ def get_chunks(
 
 
 @explore.command("impact")
-@click.argument("name")
+@click.argument("name", required=False)
+@click.option(
+    "--call-sites",
+    is_flag=True,
+    help="Export direct calls as JSON, including labelled candidates and misses. "
+    "Omit NAME for all Python symbols. External calls are ignored.",
+)
+@click.option(
+    "--class-helpers",
+    is_flag=True,
+    help="With --call-sites, list methods reachable through confirmed calls "
+    "within each method's own class.",
+)
+@click.option(
+    "--include-possible",
+    is_flag=True,
+    help="Include and label paths through possible factory targets.",
+)
 @click.option(
     "--direction",
     type=click.Choice(["in", "out"]),
@@ -606,29 +647,57 @@ def get_chunks(
     is_flag=True,
     help="Print prose for a human instead of the default TOON rows.",
 )
-def impact(name: str, direction: str, depth: int, db_path: str, prose: bool) -> None:
+def impact(
+    name: str | None,
+    direction: str,
+    depth: int,
+    db_path: str,
+    prose: bool,
+    include_possible: bool,
+    call_sites: bool,
+    class_helpers: bool,
+) -> None:
     """List the callers or callees of a definition.
 
     NAME is a symbol id (path:Class.method), a qualified name (Class.method),
     or a bare name. When several definitions match, they are listed instead.
     """
+    if class_helpers and not call_sites:
+        raise click.UsageError("--class-helpers requires --call-sites.")
+    if not name and not call_sites:
+        raise click.UsageError("Pass NAME or --call-sites.")
+    if call_sites and (prose or depth != 1):
+        raise click.UsageError("--call-sites requires depth 1 and JSON output.")
     try:
         with DuckDBSourceReader(db_path) as reader:
+            if name is None:
+                report = reader.call_sites(class_helpers=class_helpers)
+                click.echo(json.dumps(report, separators=(",", ":")))
+                return
             matches: list[Symbol] = reader.find_symbols(name)
             if not matches:
                 raise click.ClickException(f"No symbol named {name}.")
             if len(matches) > 1:
+                if call_sites:
+                    raise click.ClickException(
+                        f"Ambiguous symbol: {name}. Pass its id."
+                    )
                 _echo_matches(name, matches, prose=prose)
                 return
             target: Symbol = matches[0]
+            if call_sites:
+                report = reader.call_sites(target.id, class_helpers=class_helpers)
+                click.echo(json.dumps(report, separators=(",", ":")))
+                return
             rows: list[ImpactRow] = reader.impact(
                 target.id,
                 direction=direction,
                 depth=depth,
                 limit=MAX_IMPACT_ROWS + 1,
+                include_possible=include_possible,
             )
             unresolved: int | None = (
-                reader.unresolved_calls(target.id) if direction == "in" else None
+                reader.unresolved_calls(target.id) if direction == "out" else None
             )
     except RuntimeError as exc:
         raise click.ClickException(str(exc)) from exc

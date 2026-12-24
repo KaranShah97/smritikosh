@@ -64,7 +64,7 @@ def test_should_mark_methods_without_a_body_as_abstract() -> None:
         """,
     )
 
-    assert {s.id for s in symbols if s.abstract} == {
+    assert {s.id for s in symbols if "abstract" in s.facts.get("traits", [])} == {
         "Repo.java:Repo.save",
         "Repo.java:Base.load",
     }
