@@ -425,7 +425,7 @@ class _Index:
         """A method of `owner`, else a Kotlin extension function on it declared in
         a class around `scope`, else one in reach of `path`."""
         hit = self._method(owner, name, args)
-        if len(hit) != 1 and path.endswith((".kt", ".kts")):
+        if not hit and path.endswith((".kt", ".kts")):
             order = self._mro(owner) or [owner]
             for cls in self._owners(scope):
                 members = self.members.get((cls, name), [])

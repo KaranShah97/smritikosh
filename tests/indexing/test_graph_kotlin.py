@@ -1287,3 +1287,29 @@ def test_should_prefer_a_top_level_function_in_the_same_module() -> None:
             "gateway/src/test/kotlin/app/testutils/Helpers.kt:randomId",
         )
     }
+
+
+def test_should_keep_tied_member_overloads_over_a_top_level_function() -> None:
+    files = {
+        "app/Processor.kt": """
+        package app
+
+        class Credit
+        class Debit
+
+        class Processor {
+            fun process(txn: Credit) {}
+            fun process(txn: Debit) {}
+        }
+
+        fun process(count: Int) {}
+
+        fun run(processor: Processor, credit: Credit) { processor.process(credit) }
+        """,
+    }
+
+    assert _edges(files) == set()
+    assert _edges(files, possible=True) == {
+        ("app/Processor.kt:run", "app/Processor.kt:Processor.process"),
+        ("app/Processor.kt:run", "app/Processor.kt:Processor.process@9"),
+    }
