@@ -101,6 +101,14 @@ def chain(node: Node) -> str | None:
         return declared_type(node.named_children[-1]) or None
     if kind == "cast_expression":  # `(Card) x`
         return declared_type(node.child_by_field_name("type")) or None
+    if kind == "object_literal":  # `object : Listener { ... }`
+        supers = [c for c in node.named_children if c.type == "delegation_specifier"]
+        if len(supers) != 1:
+            return None
+        spec = supers[0].named_children[0]
+        if spec.type == "constructor_invocation":
+            spec = spec.named_children[0]
+        return declared_type(spec) or None
     if kind == "field_access":
         head = chain(node.child_by_field_name("object"))
         field_name = node.child_by_field_name("field").text.decode()

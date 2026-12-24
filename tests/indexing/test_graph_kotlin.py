@@ -1173,3 +1173,24 @@ def test_should_resolve_an_imported_nested_class() -> None:
     assert edges == {
         ("app/ui/View.kt:run", "app/contract/Contract.kt:Contract.Screen.show")
     }
+
+
+def test_should_type_an_object_literal_by_its_one_supertype() -> None:
+    edges = _edges(
+        {
+            "app/Listener.kt": """
+            package app
+
+            interface Listener { fun done() }
+
+            fun run() {
+                val listener = object : Listener {
+                    override fun done() {}
+                }
+                listener.done()
+            }
+            """,
+        }
+    )
+
+    assert edges == {("app/Listener.kt:run", "app/Listener.kt:Listener.done")}
