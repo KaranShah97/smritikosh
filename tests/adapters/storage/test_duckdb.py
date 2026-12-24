@@ -409,10 +409,54 @@ def test_replace_graph_replaces_the_rows_of_that_path_only(
 def test_load_graph_round_trips_every_field(adapter: DuckDBAdapter) -> None:
     graph = _graph("a.py", "run")
     graph[0][0].parent = "a.py:Owner"
+    graph[0][0].facts = {
+        "returns": ["Base", "?"],
+        "constructs": ["First", "Second"],
+        "traits": ["abstract", "async"],
+    }
 
     adapter.replace_graph("a.py", *graph)
 
     assert adapter.load_graph() == graph
+
+
+def test_upgrade_preserves_symbols_without_type_information() -> None:
+    with duckdb.connect(":memory:") as con:
+        con.execute(
+            "CREATE TABLE symbols (id TEXT PRIMARY KEY, name TEXT, kind TEXT, "
+            "path TEXT, start_line INTEGER, end_line INTEGER, parent TEXT)"
+        )
+        con.execute(
+            "INSERT INTO symbols VALUES ('f', 'f', 'function', 'a', 1, 2, NULL)"
+        )
+        adapter = DuckDBAdapter(con=con)
+        assert adapter.load_graph()[0] == [
+            Symbol("f", "f", "function", "a", 1, 2, None)
+        ]
+
+
+def test_upgrade_replaces_typed_columns_with_empty_facts() -> None:
+    with duckdb.connect(":memory:") as con:
+        con.execute(
+            "CREATE TABLE symbols (id TEXT PRIMARY KEY, name TEXT, kind TEXT, "
+            "path TEXT, start_line INTEGER, end_line INTEGER, parent TEXT, "
+            "bases TEXT[], return_type TEXT, returned_classes TEXT[])"
+        )
+        con.execute(
+            "INSERT INTO symbols VALUES "
+            "('C', 'C', 'class', 'a', 1, 2, NULL, ['Base'], NULL, [])"
+        )
+        adapter = DuckDBAdapter(con=con)
+        adapter.replace_graph(
+            "b",
+            [Symbol("g", "g", "function", "b", 1, 2, None, {"returns": "R"})],
+            [],
+            [],
+        )
+        assert adapter.load_graph()[0] == [
+            Symbol("C", "C", "class", "a", 1, 2, None),
+            Symbol("g", "g", "function", "b", 1, 2, None, {"returns": "R"}),
+        ]
 
 
 def test_delete_file_removes_its_graph_rows(adapter: DuckDBAdapter) -> None:
@@ -433,6 +477,20 @@ def test_replace_edges_drops_the_previous_set(adapter: DuckDBAdapter) -> None:
     adapter.replace_edges([Edge("a.py:run", "b.py:new", "a.py", 2)])
 
     assert adapter.con.execute("SELECT dst FROM edges").fetchall() == [("b.py:new",)]
+
+
+def test_possible_edges_never_leak_into_confirmed_edges(adapter: DuckDBAdapter) -> None:
+    candidate = Edge("a:run", "b:Repo.save", "a", 2, possible=True)
+    adapter.replace_edges([candidate])
+    assert adapter.con.execute("SELECT * FROM edges").fetchall() == []
+    assert adapter.con.execute("SELECT dst FROM possible_edges").fetchall() == [
+        ("b:Repo.save",)
+    ]
+    adapter.replace_edges([])
+    assert adapter.con.execute("SELECT * FROM possible_edges").fetchall() == []
+    adapter.replace_edges([candidate])
+    adapter.clear_nodes()
+    assert adapter.con.execute("SELECT * FROM possible_edges").fetchall() == []
 
 
 def test_clear_nodes_empties_the_call_graph(adapter: DuckDBAdapter) -> None:

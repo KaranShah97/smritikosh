@@ -1,7 +1,7 @@
 """Tests for BatchGatherer, AsyncWrapper, RetryWithSmallerBatch."""
 
 import asyncio
-import time
+from threading import Barrier
 
 import pytest
 
@@ -201,16 +201,15 @@ async def test_sm_threaded_runs_sync_fn():
 
 async def test_sm_threaded_true_concurrency():
     """Multiple @sm.threaded calls should overlap in time."""
+    # Each worker must start before any can finish. The timeout only guards
+    # against a deadlock if the wrapper regresses to serial execution.
+    started = Barrier(3, timeout=5)
 
     @sm.threaded
-    def slow(n: int) -> int:
-        time.sleep(0.02)
+    def rendezvous(n: int) -> int:
+        started.wait()
         return n
 
-    start = time.monotonic()
-    results = await asyncio.gather(slow(1), slow(2), slow(3))
-    elapsed = time.monotonic() - start
+    results = await asyncio.gather(rendezvous(1), rendezvous(2), rendezvous(3))
 
     assert sorted(results) == [1, 2, 3]
-    # If truly concurrent, 3 × 20 ms tasks should finish in well under 50 ms
-    assert elapsed < 0.05

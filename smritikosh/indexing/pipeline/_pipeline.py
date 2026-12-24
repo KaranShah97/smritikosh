@@ -24,7 +24,7 @@ from smritikosh.indexing.graph import resolve
 from smritikosh.indexing.pipeline._router import _build_router
 from smritikosh.indexing.pipeline._stages import _chunk, _extract, _graph, _parse
 from smritikosh.indexing.strategies._helpers import budget_chars
-from smritikosh.models import Chunk, SourceFile
+from smritikosh.models import CallSite, Chunk, SourceFile
 from smritikosh.ports.embedder import Embedder
 from smritikosh.ports.retrieval import LexicalStore
 from smritikosh.ports.storage import StorageAdapter
@@ -177,7 +177,9 @@ async def _run_pipeline(
         concurrency=file_concurrency,
         item_done=_item_done,
     )
-    storage.replace_edges(resolve(storage.get_all_file_paths(), *storage.load_graph()))
+    sites: list[CallSite] = []
+    edges = resolve(storage.get_all_file_paths(), *storage.load_graph(), sites=sites)
+    storage.replace_edges(edges, sites=sites)
 
 
 # ── Public entry point ────────────────────────────────────────────────────────

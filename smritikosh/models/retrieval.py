@@ -89,6 +89,7 @@ class ImpactRow:
     call_lines: tuple[int, ...]
     start_line: int
     end_line: int
+    possible: bool = False
 
 
 @dataclass(frozen=True)

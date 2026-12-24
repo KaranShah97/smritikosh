@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Protocol
+from dataclasses import dataclass, field
+from typing import Any, Literal, Protocol
 
 
 @dataclass
@@ -38,6 +38,10 @@ class Symbol:
     start_line: int
     end_line: int
     parent: str | None
+    #: Resolution hints owned by the language graph that wrote them, e.g.
+    #: ``{"bases": ["Base"], "returns": "Repo", "traits": ["abstract"]}``.
+    #: Shared key names are documented on ``LanguageGraph``.
+    facts: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -47,6 +51,21 @@ class Call:
     receiver: str | None
     name: str
     line: int
+    column: int = 0
+    display: str = ""
+
+
+@dataclass
+class CallSite:
+    """One source occurrence, regardless of the number of dispatch targets."""
+
+    caller: str
+    line: int
+    column: int
+    name: str
+    status: Literal["resolved_internal", "possible", "unresolved_internal", "unknown"]
+    reason: str
+    targets: list[str]
 
 
 @dataclass
@@ -63,6 +82,7 @@ class Edge:
     dst: str
     path: str
     line: int
+    possible: bool = False
 
 
 @dataclass

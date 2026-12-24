@@ -474,7 +474,8 @@ class DuckDBSourceReader(SourceReader):
             """
             SELECT id, name, kind, path, start_line, end_line, parent
             FROM symbols
-            WHERE id = ? OR ends_with(id, ':' || ?) OR ends_with(id, '.' || ?)
+            WHERE (id = ? OR ends_with(id, ':' || ?) OR ends_with(id, '.' || ?))
+              AND kind <> 'instance'
             ORDER BY id
             LIMIT ?
             """,
@@ -489,24 +490,31 @@ class DuckDBSourceReader(SourceReader):
         direction: Literal["in", "out"] = "in",
         depth: int = 1,
         limit: int = 200,
+        include_possible: bool = False,
     ) -> list[ImpactRow]:
         self._validate_limit(limit)
         neighbour, anchor = ("src", "dst") if direction == "in" else ("dst", "src")
+        links = "SELECT *, false AS possible FROM edges"
+        if include_possible:
+            links += " UNION ALL SELECT *, true FROM possible_edges"
         rows = self._graph_query(
             f"""
-            WITH RECURSIVE walk(depth, symbol, path, line) AS (
-                SELECT 1, {neighbour}, path, line FROM edges WHERE {anchor} = $symbol
+            WITH RECURSIVE links AS ({links}),
+            walk(depth, symbol, path, line, possible) AS (
+                SELECT 1, {neighbour}, path, line, possible
+                FROM links WHERE {anchor} = $symbol
                 UNION
-                SELECT walk.depth + 1, e.{neighbour}, e.path, e.line
-                FROM walk JOIN edges AS e ON e.{anchor} = walk.symbol
+                SELECT walk.depth + 1, e.{neighbour}, e.path, e.line,
+                       walk.possible OR e.possible
+                FROM walk JOIN links AS e ON e.{anchor} = walk.symbol
                 WHERE walk.depth < $depth
             )
             SELECT min(walk.depth), walk.symbol, walk.path,
                    list_sort(list_distinct(list(walk.line))),
-                   s.start_line, s.end_line
+                   s.start_line, s.end_line, walk.possible
             FROM walk JOIN symbols AS s ON s.id = walk.symbol
-            GROUP BY walk.symbol, walk.path, s.start_line, s.end_line
-            ORDER BY 1, 3, 2
+            GROUP BY walk.symbol, walk.path, s.start_line, s.end_line, walk.possible
+            ORDER BY 1, 7, 3, 2
             LIMIT $limit
             """,  # noqa: S608
             {"symbol": symbol_id, "depth": depth, "limit": limit},
@@ -519,26 +527,104 @@ class DuckDBSourceReader(SourceReader):
                 call_lines=tuple(row[3]),
                 start_line=row[4],
                 end_line=row[5],
+                possible=row[6],
             )
             for row in rows
         ]
 
-    def unresolved_calls(self, symbol_id: str) -> int:
+    def unresolved_calls(self, symbol_id: str) -> int | None:
+        try:
+            return self._connection.execute(
+                "SELECT count(*) FROM call_sites "
+                "WHERE caller = ? AND status = 'unresolved_internal'",
+                [symbol_id],
+            ).fetchone()[0]
+        except duckdb.CatalogException:
+            return None  # Legacy index: no call-site diagnostics.
+
+    def _class_helpers(self, caller: str | None) -> dict[str, list[str]]:
+        """Follow confirmed edges within the declaring class, never across it."""
+        # UNION deduplicates (root, helper) pairs even in recursive call cycles.
         rows = self._graph_query(
             """
-            SELECT count(*)
-            FROM calls AS c
-            WHERE c.name = (SELECT name FROM symbols WHERE id = ?)
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM edges AS e JOIN symbols AS s ON s.id = e.dst
-                  WHERE e.src = c.scope AND e.path = c.path
-                    AND e.line = c.line AND s.name = c.name
-              )
+            WITH RECURSIVE local_calls AS (
+                SELECT DISTINCT e.src, e.dst
+                FROM edges e
+                JOIN symbols a ON a.id = e.src
+                JOIN symbols b ON b.id = e.dst
+                WHERE a.kind = 'method' AND b.kind = 'method'
+                  AND a.parent = b.parent
+            ), reachable(root, helper) AS (
+                SELECT src, dst FROM local_calls
+                WHERE $caller IS NULL OR src = $caller
+                UNION
+                SELECT r.root, c.dst
+                FROM reachable r JOIN local_calls c ON r.helper = c.src
+            )
+            SELECT root, list(helper ORDER BY helper)
+            FROM reachable WHERE root <> helper GROUP BY root ORDER BY root
             """,
-            [symbol_id],
+            {"caller": caller},
         )
-        return rows[0][0]
+        return dict(rows)
+
+    def call_sites(
+        self, caller: str | None = None, *, class_helpers: bool = False
+    ) -> dict[str, object]:
+        """Uncapped direct calls, optionally with same-class reachability."""
+        args = [caller] if caller else []
+        try:
+            rows = self._connection.execute(
+                "SELECT caller, line, col, name, status, reason, targets "
+                "FROM call_sites "
+                + ("WHERE caller = ? " if caller else "")
+                + "ORDER BY caller, line, col",
+                args,
+            ).fetchall()
+        except duckdb.CatalogException as exc:
+            raise RuntimeError(
+                "Run smritikosh index to enable call-site reporting."
+            ) from exc
+        symbols = self._graph_query(
+            "SELECT id, kind, start_line, end_line FROM symbols "
+            "WHERE kind <> 'instance' "
+            + ("AND id = ? " if caller else "")
+            + "ORDER BY path, start_line, id",
+            args,
+        )
+        report: dict[str, object] = {
+            # Files with call-graph facts, whichever languages provide them.
+            "files": [
+                r[0]
+                for r in self._graph_query(
+                    "SELECT path FROM symbols UNION SELECT path FROM imports "
+                    "ORDER BY path",
+                    [],
+                )
+            ]
+            if not caller
+            else [],
+            "symbols": [
+                dict(id=id_, kind=kind, start=start, end=end)
+                for id_, kind, start, end in symbols
+            ],
+            "sites": [
+                dict(
+                    caller=src,
+                    line=line,
+                    column=col,
+                    name=name,
+                    status=status,
+                    reason=reason,
+                    targets=targets,
+                )
+                for src, line, col, name, status, reason, targets in rows
+            ],
+            "truncated": False,
+        }
+        if class_helpers:
+            report["class_helpers"] = self._class_helpers(caller)
+        return report
 
     def _graph_query(
         self, sql: str, parameters: list[object] | dict[str, object]

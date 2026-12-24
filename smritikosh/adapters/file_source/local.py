@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Final
@@ -20,14 +21,24 @@ class LocalFileSource(FileSource):
 
     def __init__(self, root: str) -> None:
         self._root = Path(root)
-        self._spec = _load_gitignore(self._root)
+        self._spec, self._dir_spec = _load_gitignore(self._root)
 
     def iter_paths(self) -> Iterator[str]:
-        # sorted() so two runs over an unchanged tree yield the same order,
-        # which the file-level memoization relies on.
-        for path in sorted(self._root.rglob("*")):
-            if path.is_file():
-                yield path.relative_to(self._root).as_posix()
+        paths = []
+        for directory, dirs, files in os.walk(self._root, topdown=True):
+            relative = Path(directory).relative_to(self._root)
+            if self._dir_spec:
+                # Mutating dirs stops os.walk before it opens an ignored tree.
+                dirs[:] = [
+                    name
+                    for name in dirs
+                    if not self._dir_spec.match_file((relative / name).as_posix())
+                ]
+            paths.extend(
+                relative / name for name in files if (Path(directory) / name).is_file()
+            )
+        # Preserve the original sorted Path order, including across directories.
+        yield from (path.as_posix() for path in sorted(paths))
 
     def read_text(self, path: str) -> str:
         return (self._root / path).read_text(errors="replace")
@@ -36,11 +47,21 @@ class LocalFileSource(FileSource):
         return self._spec is not None and self._spec.match_file(path)
 
 
-def _load_gitignore(root: Path) -> pathspec.PathSpec | None:
-    """Compile the repo-root .gitignore, or return None when there is none."""
+def _load_gitignore(
+    root: Path,
+) -> tuple[pathspec.GitIgnoreSpec | None, pathspec.GitIgnoreSpec | None]:
+    """Compile the root rules for file and directory entries, respectively."""
     gitignore = root / GITIGNORE_NAME
     if not gitignore.is_file():
-        return None
-    return pathspec.PathSpec.from_lines(
-        "gitignore", gitignore.read_text(errors="replace").splitlines()
+        return None, None
+    lines = gitignore.read_text(errors="replace").splitlines()
+    # Match the directory name itself, not "name/": `output/**` ignores
+    # its contents, not `output`. Since these candidates are all directories,
+    # a directory-only rule like `cache/` can match the bare name `cache`.
+    dirs = (
+        line.rstrip().removesuffix("/") if line.rstrip().endswith("/") else line
+        for line in lines
+    )
+    return pathspec.GitIgnoreSpec.from_lines(lines), pathspec.GitIgnoreSpec.from_lines(
+        dirs
     )
