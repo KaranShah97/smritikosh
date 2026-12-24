@@ -11,19 +11,6 @@ heading is renamed to the version and a fresh `Unreleased` opens above it.
 
 ### Added
 
-- `explore impact --call-sites` exports direct Python, Java and Kotlin calls as JSON,
-  with source positions, confirmed and possible targets, unresolved internal calls and
-  unknown receivers. External calls are omitted. `unresolved` now counts internal misses
-  in the caller (`--direction out`), not unrelated uses of a name across the repo.
-  Add `--class-helpers` to get `class_helpers`, a mapping from method IDs to
-  the methods they reach through confirmed calls within the same declaring class.
-  `explore tools` lists `--call-sites` and `--include-possible`.
-- Python `explore impact` follows inherited methods, `super()` and
-  `super(Class, self)`, local and
-  injected instances, typed returns, fluent chains, typed loop elements, shared
-  module instances, and unpacked or awaited results. Run `smritikosh index`
-  again on existing repositories. Use `--include-possible` to see candidate
-  factory implementations; paths through them are marked `possible`.
 - `explore impact` now works for Java and Kotlin. A `queries/<lang>/refs.scm` and a
   per-language resolver turn their calls and imports into graph edges: calls via `this`,
   `super`, inherited methods, and on typed fields, parameters and locals scoped to each
@@ -46,8 +33,29 @@ heading is renamed to the version and a fresh `Unreleased` opens above it.
   tell apart are possible edges too. Casts (`x as Card`, `(Card) x`),
   `x ?: y`, and mocks from `mockk<Repo>()`, `spyk(repo)`, `verify(repo)` and
   `doThrow(e).when(repo)` are typed, and a top-level extension function is picked by
-  its receiver type. Other ambiguous calls stay unresolved.
+  its receiver type. When modules each define a class with the same qualified name,
+  each caller uses the one nearest to it. Other ambiguous calls stay unresolved.
+  `explore impact --call-sites` reports Java and Kotlin calls too, and
+  `--include-possible` shows the possible edges.
   Re-index a Java or Kotlin repo with `--full` to pick it up.
+
+## [1.1.0] - 2026-12-24
+
+### Added
+
+- `explore impact --call-sites` exports direct Python calls as JSON, with source
+  positions, confirmed and possible targets, unresolved internal calls and unknown
+  receivers. External calls are omitted. `unresolved` now counts internal misses
+  in the caller (`--direction out`), not unrelated uses of a name across the repo.
+  Add `--class-helpers` to get `class_helpers`, a mapping from method IDs to
+  the methods they reach through confirmed calls within the same declaring class.
+  `explore tools` lists `--call-sites` and `--include-possible`.
+- Python `explore impact` follows inherited methods, `super()` and
+  `super(Class, self)`, local and
+  injected instances, typed returns, fluent chains, typed loop elements, shared
+  module instances, and unpacked or awaited results. Run `smritikosh index`
+  again on existing repositories. Use `--include-possible` to see candidate
+  factory implementations; paths through them are marked `possible`.
 - `smritikosh install` writes a short agent-instruction block, rendered from the same
   source as `explore tools`, so an agent knows the index exists and how to use it.
   `smritikosh uninstall` removes it. It writes `AGENTS.md`, a Cursor rule at
@@ -220,7 +228,8 @@ heading is renamed to the version and a fresh `Unreleased` opens above it.
   chunk of a section carries that section's heading as its symbol, and deduplication keyed
   on the symbol, so a long section returned only its first chunk however many matched.
 
-[Unreleased]: https://github.com/smritikosh/smritikosh/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/smritikosh/smritikosh/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/smritikosh/smritikosh/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/smritikosh/smritikosh/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/smritikosh/smritikosh/compare/v0.4.0...v1.0.0
 [0.4.0]: https://github.com/smritikosh/smritikosh/compare/v0.3.0...v0.4.0
