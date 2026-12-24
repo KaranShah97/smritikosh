@@ -46,8 +46,10 @@ def resolve_calls(
         if target is None:
             continue
         edges.append(Edge(call.scope, target, call.path, call.line))
-        if impl := index.implementation(target):
-            edges.append(Edge(call.scope, impl, call.path, call.line))
+        edges += [
+            Edge(call.scope, impl, call.path, call.line, possible=True)
+            for impl in index.implementations(target)
+        ]
     return edges
 
 
@@ -132,18 +134,19 @@ class _Index:
                     self.subtypes[base].append(cls)
                     stack += self.bases[base]
 
-    def implementation(self, target: str) -> str | None:
+    def implementations(self, target: str) -> list[str]:
+        """The concrete methods in subclasses that an abstract `target` may run.
+        Overrides cannot redeclare defaults, so only the most arguments must match."""
         method = self.symbols[target]
         if not _abstract(method):
-            return None
-        found = [
+            return []
+        return [
             m
             for sub in self.subtypes.get(method.parent or "", [])
             for m in self.members.get((sub, method.name), [])
             if not _abstract(self.symbols[m])
             and _arity(self.symbols[m])[1] == _arity(method)[1]
         ]
-        return one(found)
 
     def _supertype(self, path: str, name: str) -> str | None:
         if "." in name:

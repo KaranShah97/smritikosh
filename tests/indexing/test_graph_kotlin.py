@@ -964,35 +964,33 @@ def test_should_type_lambda_parameters() -> None:
     }
 
 
-def test_should_follow_an_interface_call_to_its_only_implementation() -> None:
-    edges = _edges(
-        {
-            "app/Repo.kt": """
-            package app
+def test_should_link_an_interface_call_to_its_implementation_as_possible() -> None:
+    files = {
+        "app/Repo.kt": """
+        package app
 
-            interface Repo {
-                fun save(force: Boolean = false)
-            }
-
-            class SqlRepo : Repo {
-                override fun save(force: Boolean) {}
-            }
-            """,
-            "app/Service.kt": """
-            package app
-
-            class Service(private val repo: Repo) {
-                fun run() {
-                    repo.save()
-                }
-            }
-            """,
+        interface Repo {
+            fun save(force: Boolean = false)
         }
-    )
 
-    assert edges == {
-        ("app/Service.kt:Service.run", "app/Repo.kt:Repo.save"),
-        ("app/Service.kt:Service.run", "app/Repo.kt:SqlRepo.save"),
+        class SqlRepo : Repo {
+            override fun save(force: Boolean) {}
+        }
+        """,
+        "app/Service.kt": """
+        package app
+
+        class Service(private val repo: Repo) {
+            fun run() {
+                repo.save()
+            }
+        }
+        """,
+    }
+
+    assert _edges(files) == {("app/Service.kt:Service.run", "app/Repo.kt:Repo.save")}
+    assert _edges(files, possible=True) == {
+        ("app/Service.kt:Service.run", "app/Repo.kt:SqlRepo.save")
     }
 
 

@@ -35,11 +35,15 @@ def graph_one(path: str, source: str, language: str | None = None):
     return graph_file(parsed, extract_file(parsed, has_tags_scm=True))
 
 
-def graph_edges(files: dict[str, str]) -> set[tuple[str, str]]:
+def graph_edges(
+    files: dict[str, str], *, possible: bool = False
+) -> set[tuple[str, str]]:
+    """Confirmed edges, or with `possible` only the possible ones."""
     symbols, calls, imports = [], [], []
     for path, source in files.items():
         s, c, i = graph_one(path, source)
         symbols += s
         calls += c
         imports += i
-    return {(e.src, e.dst) for e in resolve(set(files), symbols, calls, imports)}
+    edges = resolve(set(files), symbols, calls, imports)
+    return {(e.src, e.dst) for e in edges if e.possible == possible}
