@@ -19,6 +19,12 @@
   (identifier) @module
   .) @import
 
+; A comment after an import, such as a following KDoc, parses inside it.
+(import_header
+  (identifier) @module
+  .
+  [(line_comment) (multiline_comment)]) @import
+
 ; ── calls ────────────────────────────────────────────────────────────────────
 ; A receiver may be any expression; graph_file reduces it to a chain such as
 ; `this.repo.load(1)` and skips the call when it cannot.

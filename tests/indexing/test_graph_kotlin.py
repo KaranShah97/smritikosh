@@ -1194,3 +1194,24 @@ def test_should_type_an_object_literal_by_its_one_supertype() -> None:
     )
 
     assert edges == {("app/Listener.kt:run", "app/Listener.kt:Listener.done")}
+
+
+def test_should_read_an_import_followed_by_a_comment() -> None:
+    _, _, imports = _graph(
+        "app/Service.kt",
+        """
+        package app
+
+        import app.repo.Repo // the main one
+        import app.repo.save
+
+        /** Saves things. */
+        fun run() {}
+        """,
+    )
+
+    assert [(i.module, i.name) for i in imports] == [
+        ("app", None),
+        ("app.repo", "Repo"),
+        ("app.repo", "save"),
+    ]
