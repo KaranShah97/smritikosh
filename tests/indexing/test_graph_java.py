@@ -686,6 +686,35 @@ def test_should_pick_an_overload_by_argument_count() -> None:
     }
 
 
+def test_should_link_overloads_tied_on_argument_count_as_possible() -> None:
+    files = {
+        "app/Repo.java": """
+        package app;
+
+        class Repo {
+            Repo find(int id) { return this; }
+            Repo find(String name) { return this; }
+            void save() {}
+        }
+        """,
+        "app/Service.java": """
+        package app;
+
+        class Service {
+            void run(Repo repo, Object key) {
+                repo.find(key).save();
+            }
+        }
+        """,
+    }
+
+    assert _edges(files) == set()
+    assert _edges(files, possible=True) == {
+        ("app/Service.java:Service.run", "app/Repo.java:Repo.find"),
+        ("app/Service.java:Service.run", "app/Repo.java:Repo.find@6"),
+    }
+
+
 def test_should_type_calls_on_returned_values() -> None:
     edges = _edges(
         {

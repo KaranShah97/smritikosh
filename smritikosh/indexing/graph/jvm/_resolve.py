@@ -42,14 +42,14 @@ def resolve_calls(
     index = _Index(symbols, imports)
     edges: list[Edge] = []
     for call in calls:
-        target = index.target(call)
-        if target is None:
-            continue
-        edges.append(Edge(call.scope, target, call.path, call.line))
-        edges += [
-            Edge(call.scope, impl, call.path, call.line, possible=True)
-            for impl in index.implementations(target)
-        ]
+        targets = index.target(call)
+        tied = len(targets) > 1
+        for target in targets:
+            edges.append(Edge(call.scope, target, call.path, call.line, tied))
+            edges += [
+                Edge(call.scope, impl, call.path, call.line, possible=True)
+                for impl in index.implementations(target)
+            ]
     return edges
 
 
@@ -194,27 +194,29 @@ class _Index:
 
     def _method(
         self, owner: str, name: str, args: int | None, *, skip_owner: bool = False
-    ) -> str | None:
+    ) -> list[str]:
         return self._pick(self._members(owner, name, skip_owner=skip_owner), args)
 
-    def _pick(self, ids: list[str], args: int | None) -> str | None:
-        """The one candidate; overloads are narrowed by argument count first."""
+    def _pick(self, ids: list[str], args: int | None) -> list[str]:
+        """The candidates left after narrowing overloads by argument count:
+        one is the target, several are overloads `args` cannot tell apart."""
         if len(ids) > 1 and args is not None:
             ids = [i for i in ids if _takes(self.symbols[i], args)]
-        return one(ids)
+        return ids
 
-    def target(self, call: Call) -> str | None:
+    def target(self, call: Call) -> list[str]:
+        """What `call` runs: one definition, overloads it may run, or nothing."""
         owners = self._owners(call.scope)
         if call.receiver is None:
             return self._implicit(call.path, call.scope, owners, call.name, call.args)
         if call.receiver == "super":
             if not owners:
-                return None
+                return []
             return self._method(owners[0], call.name, call.args, skip_owner=True)
         owner = self._eval(call.path, call.scope, call.receiver)
         if owner is None:  # perhaps a constructor named in full: `com.app.Visa(1)`
             cls = self.type_id.get(f"{call.receiver}.{call.name}")
-            return self._construct(cls, call.args) if cls else None
+            return [self._construct(cls, call.args)] if cls else []
         return self._call_on(owner, call.path, call.scope, call.name, call.args)
 
     def _owners(self, scope: str) -> list[str]:
@@ -231,10 +233,11 @@ class _Index:
 
     def _implicit(
         self, path: str, scope: str, owners: list[str], name: str, args: int | None
-    ) -> str | None:
+    ) -> list[str]:
         """A call with no receiver: a function declared around `scope` (such as
         another method of the same anonymous object), a member in scope, a
-        top-level function, or a constructor."""
+        top-level function, or a constructor. Ties among top-level or same-file
+        functions fall through to the next kind."""
         around = self.parent.get(scope)
         while around is not None and around not in self.bases:
             if candidates := self.members.get((around, name)):
@@ -245,23 +248,23 @@ class _Index:
                 return self._pick(candidates, args)
         if path.endswith((".kt", ".kts")):
             top_level = self._package_func(path, name, args)
-            if top_level is not None:
+            if len(top_level) == 1:
                 return top_level
         local = self._pick(self.in_file.get((path, name), []), args)
-        if local is not None:
+        if len(local) == 1:
             return local
         constructed = self._type(path, name)
         if constructed is not None:
-            return self._construct(constructed, args)
+            return [self._construct(constructed, args)]
         prefix = self.imports.get((path, name))
         if prefix is not None and prefix in self.type_id:
             return self._pick(self.members.get((self.type_id[prefix], name), []), args)
-        return None
+        return []
 
     def _construct(self, cls: str, args: int | None) -> str:
         """The constructor of `cls` that `args` arguments pick, else the class."""
         constructors = self.members.get((cls, self.symbols[cls].name), [])
-        return self._pick(constructors, args) or cls
+        return one(self._pick(constructors, args)) or cls
 
     def _qualified(self, segments: list[str]) -> tuple[str | None, list[str]]:
         """A class named in full at the start of a chain, as in
@@ -275,17 +278,17 @@ class _Index:
 
     def _call_on(
         self, owner: str, path: str, scope: str, name: str, args: int | None
-    ) -> str | None:
+    ) -> list[str]:
         """A method of `owner`, else a Kotlin extension function on it declared in
         a class around `scope`, else one in reach of `path`."""
         hit = self._method(owner, name, args)
-        if hit is None and path.endswith((".kt", ".kts")):
+        if len(hit) != 1 and path.endswith((".kt", ".kts")):
             order = self._mro(owner) or [owner]
             for cls in self._owners(scope):
                 members = self.members.get((cls, name), [])
                 if ids := [i for i in members if self.extends.get(i) in order]:
                     return self._pick(ids, args)
-            return self._package_func(path, name, args, order)
+            return self._package_func(path, name, args, order) or hit
         return hit
 
     def _eval(self, path: str, scope: str, chain: str, depth: int = 0) -> str | None:
@@ -300,7 +303,7 @@ class _Index:
         if head in ("this", "super"):
             owner = owners[0] if owners else None
         elif args is not None:
-            hit = self._implicit(path, scope, owners, name, args)
+            hit = one(self._implicit(path, scope, owners, name, args))
             if hit is None and name in _SAME_TYPE:
                 owner = owners[0] if owners else None
             else:
@@ -330,7 +333,7 @@ class _Index:
                     owner = None
             elif args is None:
                 owner = self._field([owner], name, depth) or self._nested(owner, name)
-            elif hit := self._call_on(owner, path, scope, name, args):
+            elif hit := one(self._call_on(owner, path, scope, name, args)):
                 owner = self._returns(hit, depth)
             elif name not in _SAME_TYPE:
                 owner = None
@@ -370,7 +373,7 @@ class _Index:
 
     def _package_func(
         self, path: str, name: str, args: int | None, receiver: list[str] | None = None
-    ) -> str | None:
+    ) -> list[str]:
         """A Kotlin top-level function: imported by name, else same package or `.*`.
         With a receiver, extensions on its types come first."""
         imported = self.imports.get((path, name))
@@ -385,7 +388,7 @@ class _Index:
                     on = [m for m in matches if self.extends.get(m) in receiver]
                     matches = on or matches
                 return self._pick(matches, args)
-        return None
+        return []
 
     def _type(self, path: str, name: str) -> str | None:
         """The symbol id of the type `name` refers to from `path`, or None."""
