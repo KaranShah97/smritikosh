@@ -522,6 +522,42 @@ def test_should_link_an_interface_call_to_its_implementations_as_possible() -> N
     }
 
 
+def test_should_not_link_main_code_to_an_implementation_in_tests() -> None:
+    files = {
+        "src/main/java/app/Repo.java": """
+        package app;
+
+        interface Repo { void save(); }
+
+        class SqlRepo implements Repo {
+            public void save() {}
+        }
+
+        class Service {
+            void run(Repo repo) { repo.save(); }
+        }
+        """,
+        "src/test/java/app/FakeRepo.java": """
+        package app;
+
+        class FakeRepo implements Repo {
+            public void save() {}
+        }
+
+        class RepoTest {
+            void run(Repo repo) { repo.save(); }
+        }
+        """,
+    }
+
+    main, test = "src/main/java/app/Repo.java", "src/test/java/app/FakeRepo.java"
+    assert _edges(files, possible=True) == {
+        (f"{main}:Service.run", f"{main}:SqlRepo.save"),
+        (f"{test}:RepoTest.run", f"{main}:SqlRepo.save"),
+        (f"{test}:RepoTest.run", f"{test}:FakeRepo.save"),
+    }
+
+
 def test_should_resolve_a_static_import() -> None:
     edges = _edges(
         {

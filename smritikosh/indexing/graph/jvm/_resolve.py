@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections import defaultdict
+from itertools import pairwise
 
 from smritikosh.indexing.graph._shared import one
 from smritikosh.indexing.graph.jvm._chains import segment, split
@@ -50,7 +51,7 @@ def resolve_calls(
             found.append(Edge(call.scope, target, call.path, call.line, tied))
             found += [
                 Edge(call.scope, impl, call.path, call.line, possible=True)
-                for impl in index.implementations(target)
+                for impl in index.implementations(target, call.path)
             ]
         edges += found
         if sites is not None and (site := _site(index, call, targets, found)):
@@ -85,6 +86,12 @@ def _site(
         reason,
         [e.dst for e in edges],
     )
+
+
+def _in_tests(path: str) -> bool:
+    """Under a test source set such as src/test or src/integrationTest."""
+    pairs = pairwise(path.split("/"))
+    return any(a == "src" and "test" in b.lower() for a, b in pairs)
 
 
 def _abstract(symbol: Symbol) -> bool:
@@ -173,18 +180,21 @@ class _Index:
                     self.subtypes[base].append(cls)
                     stack += self.bases[base]
 
-    def implementations(self, target: str) -> list[str]:
-        """The concrete methods in subclasses that an abstract `target` may run.
+    def implementations(self, target: str, path: str) -> list[str]:
+        """The concrete methods in subclasses that an abstract `target` may run
+        when called from `path`; main code never runs a class from its tests.
         Overrides cannot redeclare defaults, so only the most arguments must match."""
         method = self.symbols[target]
         if not _abstract(method):
             return []
+        in_tests = _in_tests(path)
         return [
             m
             for sub in self.subtypes.get(method.parent or "", [])
             for m in self.members.get((sub, method.name), [])
             if not _abstract(self.symbols[m])
             and _arity(self.symbols[m])[1] == _arity(method)[1]
+            and (in_tests or not _in_tests(self.symbols[m].path))
         ]
 
     def origin(self, call: Call) -> str:
