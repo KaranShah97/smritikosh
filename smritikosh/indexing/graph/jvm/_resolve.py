@@ -535,7 +535,7 @@ class _Index:
     ) -> list[str]:
         """A Kotlin top-level function: imported by name, else same package or `.*`.
         With a receiver, only an extension: one on its types, else one on a type
-        outside the code base."""
+        outside the code base, unless all of the receiver's types are known."""
         if imported := self.imports.get((path, name)):
             groups = [[m for i in imported for m in self.pkg_funcs.get(i, [])]]
         else:
@@ -545,11 +545,17 @@ class _Index:
         for matches in groups:
             if receiver:
                 on = [m for m in matches if self.extends.get(m) in receiver]
-                matches = on or [
+                outside = [
                     m
                     for m in matches
                     if "receiver" in self.symbols[m].facts and m not in self.extends
                 ]
+                known = receiver[0] in self.bases and all(b[0] != "?" for b in receiver)
+                if known:
+                    outside = [
+                        m for m in outside if self.symbols[m].facts["receiver"] == "Any"
+                    ]
+                matches = on or outside
             here = [m for m in matches if _module(self.symbols[m].path) == module]
             matches = here or matches
             if matches:

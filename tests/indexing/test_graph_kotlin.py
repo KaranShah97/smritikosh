@@ -1322,22 +1322,30 @@ def test_should_not_call_a_plain_top_level_function_on_a_receiver() -> None:
             package app
 
             class Repo
+            class Stream : java.io.Closeable
             class Other
 
             fun save() {}
             fun Other.load() {}
-            fun <T> T.dump() {}
+            fun List<String>.dump() {}
+            fun Closeable.shut() {}
+            fun Any.log() {}
 
-            fun run(repo: Repo) {
+            fun run(repo: Repo, stream: Stream) {
                 repo.save()
                 repo.load()
                 repo.dump()
+                repo.log()
+                stream.shut()
             }
             """,
         }
     )
 
-    assert edges == {("app/Repo.kt:run", "app/Repo.kt:dump")}
+    assert edges == {
+        ("app/Repo.kt:run", "app/Repo.kt:log"),
+        ("app/Repo.kt:run", "app/Repo.kt:shut"),
+    }
 
 
 def test_should_resolve_an_import_by_its_alias() -> None:
