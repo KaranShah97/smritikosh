@@ -11,9 +11,9 @@ heading is renamed to the version and a fresh `Unreleased` opens above it.
 
 ### Added
 
-- `explore impact --call-sites` exports direct Python calls as JSON, with source
-  positions, confirmed and possible targets, unresolved internal calls and unknown
-  receivers. External calls are omitted. `unresolved` now counts internal misses
+- `explore impact --call-sites` exports direct Python, Java and Kotlin calls as JSON,
+  with source positions, confirmed and possible targets, unresolved internal calls and
+  unknown receivers. External calls are omitted. `unresolved` now counts internal misses
   in the caller (`--direction out`), not unrelated uses of a name across the repo.
   Add `--class-helpers` to get `class_helpers`, a mapping from method IDs to
   the methods they reach through confirmed calls within the same declaring class.
@@ -41,12 +41,12 @@ heading is renamed to the version and a fresh `Unreleased` opens above it.
   `com.app.Visa(1)` resolve, and an anonymous object's methods no longer count as
   members of the enclosing class. A lambda's single parameter (`it`, `card ->`) is
   typed as the element of the container it iterates, or as the receiver for `let`
-  and `also`. A call into an interface or abstract method also links to its
-  implementation when exactly one class provides it. Casts (`x as Card`, `(Card) x`),
+  and `also`. A call into an interface or abstract method links to the declaration,
+  and to each implementation as a possible edge; overloads that argument count cannot
+  tell apart are possible edges too. Casts (`x as Card`, `(Card) x`),
   `x ?: y`, and mocks from `mockk<Repo>()`, `spyk(repo)`, `verify(repo)` and
   `doThrow(e).when(repo)` are typed, and a top-level extension function is picked by
-  its receiver type. Ambiguous calls stay unresolved.
-  Python output is unchanged.
+  its receiver type. Other ambiguous calls stay unresolved.
   Re-index a Java or Kotlin repo with `--full` to pick it up.
 - `smritikosh install` writes a short agent-instruction block, rendered from the same
   source as `explore tools`, so an agent knows the index exists and how to use it.

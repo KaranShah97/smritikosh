@@ -609,7 +609,7 @@ def get_chunks(
     "--call-sites",
     is_flag=True,
     help="Export direct calls as JSON, including labelled candidates and misses. "
-    "Omit NAME for all Python symbols. External calls are ignored.",
+    "Omit NAME for all symbols. External calls are ignored.",
 )
 @click.option(
     "--class-helpers",
@@ -620,7 +620,9 @@ def get_chunks(
 @click.option(
     "--include-possible",
     is_flag=True,
-    help="Include and label paths through possible factory targets.",
+    help="Include and label paths through possible targets: factory choices, "
+    "implementations of an abstract method, and overloads argument count cannot "
+    "tell apart.",
 )
 @click.option(
     "--direction",
