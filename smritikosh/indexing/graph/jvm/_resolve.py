@@ -163,11 +163,16 @@ class _Index:
             if s.kind == "class"
         }
         # An extension function's receiver type is the implicit `this` in its body.
+        # Companion members sit on the class, so an extension on one does too.
         self.extends = {
             s.id: receiver
             for s in symbols
             if "receiver" in s.facts
-            if (receiver := self._supertype(s.path, s.facts["receiver"]))
+            if (
+                receiver := self._supertype(
+                    s.path, s.facts["receiver"].removesuffix(".Companion")
+                )
+            )
         }
         # A field's type or initializer by (class, name); None if declared two ways.
         self.fields: dict[tuple[str, str], str | None] = {}

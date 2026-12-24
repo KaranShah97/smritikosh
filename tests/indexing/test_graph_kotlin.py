@@ -1492,3 +1492,24 @@ def test_should_keep_an_imported_library_function_over_the_package() -> None:
     )
 
     assert edges == set()
+
+
+def test_should_resolve_an_extension_on_a_companion() -> None:
+    edges = _edges(
+        {
+            "app/ApiError.kt": """
+            package app
+
+            class ApiError(val code: Int)
+            """,
+            "app/Fixtures.kt": """
+            package app
+
+            fun ApiError.Companion.sample() = ApiError(1)
+
+            fun run() { ApiError.sample() }
+            """,
+        }
+    )
+
+    assert ("app/Fixtures.kt:run", "app/Fixtures.kt:sample") in edges
