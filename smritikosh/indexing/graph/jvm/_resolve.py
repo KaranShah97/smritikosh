@@ -541,33 +541,34 @@ class _Index:
         self, path: str, name: str, args: int | None, receiver: list[str] | None = None
     ) -> list[str]:
         """A Kotlin top-level function: imported by name, else same package or `.*`.
-        With a receiver, only an extension: one on its types, else one on a type
-        outside the code base, unless all of the receiver's types are known."""
-        if imported := self.imports.get((path, name)):
-            groups = [[m for i in imported for m in self.pkg_funcs.get(i, [])]]
-        else:
+        With a receiver, only an extension: one on its types in any of those, else
+        one on a type outside the code base."""
+        imported = self.imports.get((path, name), [])
+        groups = [[m for i in imported for m in self.pkg_funcs.get(i, [])]]
+        if receiver or not imported:
             packages = [self.package.get(path, ""), *self.wildcards.get(path, [])]
-            groups = [self.pkg_funcs.get((p, name), []) for p in packages]
+            groups += [self.pkg_funcs.get((p, name), []) for p in packages]
+        if receiver:
+            on = [[m for m in g if self.extends.get(m) in receiver] for g in groups]
+            groups = on + [self._outside(g, receiver) for g in groups]
         module = _module(path)
         for matches in groups:
-            if receiver:
-                on = [m for m in matches if self.extends.get(m) in receiver]
-                outside = [
-                    m
-                    for m in matches
-                    if "receiver" in self.symbols[m].facts and m not in self.extends
-                ]
-                known = receiver[0] in self.bases and all(b[0] != "?" for b in receiver)
-                if known:
-                    outside = [
-                        m for m in outside if self.symbols[m].facts["receiver"] == "Any"
-                    ]
-                matches = on or outside
-            here = [m for m in matches if _module(self.symbols[m].path) == module]
-            matches = here or matches
             if matches:
-                return self._pick(matches, args)
+                here = [m for m in matches if _module(self.symbols[m].path) == module]
+                return self._pick(here or matches, args)
         return []
+
+    def _outside(self, ids: list[str], receiver: list[str]) -> list[str]:
+        """The extensions in `ids` on types outside the code base, or when all of
+        `receiver`'s types are known, only those on `Any`."""
+        known = receiver[0] in self.bases and all(b[0] != "?" for b in receiver)
+        return [
+            m
+            for m in ids
+            if m not in self.extends
+            and (r := self.symbols[m].facts.get("receiver"))
+            and (not known or r == "Any")
+        ]
 
     def _type(self, path: str, name: str) -> str | None:
         """The symbol id of the type `name` refers to from `path`, or None."""

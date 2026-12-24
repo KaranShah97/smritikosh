@@ -1440,3 +1440,55 @@ def test_should_resolve_an_extension_on_a_nested_class() -> None:
     )
 
     assert edges == {("app/ui/View.kt:show", "app/ui/View.kt:label")}
+
+
+def test_should_find_a_same_package_extension_past_unrelated_imports() -> None:
+    edges = _edges(
+        {
+            "app/footer/Footer.kt": """
+            package app.footer
+
+            class Footer : java.io.Serializable
+
+            fun Footer.model() {}
+            fun List<Footer>.model() {}
+            """,
+            "app/section/Section.kt": """
+            package app.section
+
+            class Section : java.io.Serializable
+
+            fun Section.model() {}
+            """,
+            "app/section/View.kt": """
+            package app.section
+
+            import app.footer.model
+
+            fun run(section: Section) { section.model() }
+            """,
+        }
+    )
+
+    assert edges == {("app/section/View.kt:run", "app/section/Section.kt:model")}
+
+
+def test_should_keep_an_imported_library_function_over_the_package() -> None:
+    edges = _edges(
+        {
+            "app/Helpers.kt": """
+            package app
+
+            fun assertEquals(expected: String, actual: String) {}
+            """,
+            "app/ViewTest.kt": """
+            package app
+
+            import org.junit.Assert.assertEquals
+
+            fun check() { assertEquals("", "") }
+            """,
+        }
+    )
+
+    assert edges == set()
