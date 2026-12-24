@@ -260,12 +260,14 @@ class _Index:
 
     def _named(self, name: str, path: str) -> str | None:
         """The class with qualified `name`; when several modules define one, the
-        one sharing the most directories with `path`, then the first by path."""
+        one sharing the most directories with `path`, then one under `src/`, then
+        the first by path."""
         parts = path.split("/")
         return min(
             self.type_ids.get(name, []),
             key=lambda i: (
                 -len(os.path.commonprefix([self.symbols[i].path.split("/"), parts])),
+                "src" not in self.symbols[i].path.split("/"),
                 self.symbols[i].path,
             ),
             default=None,

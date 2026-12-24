@@ -1093,6 +1093,39 @@ def test_should_prefer_the_class_in_the_callers_module_when_modules_share_a_name
     }
 
 
+def test_should_prefer_a_src_class_over_a_copy_in_build_output() -> None:
+    edges = _edges(
+        {
+            "commons/bin/main/app/Event.kt": """
+            package app
+
+            class Event { fun send() {} }
+            """,
+            "commons/src/main/kotlin/app/Event.kt": """
+            package app
+
+            class Event { fun send() {} }
+            """,
+            "src/main/kotlin/app/Publisher.kt": """
+            package app
+
+            class Publisher { fun run() { Event().send() } }
+            """,
+        }
+    )
+
+    assert edges == {
+        (
+            "src/main/kotlin/app/Publisher.kt:Publisher.run",
+            "commons/src/main/kotlin/app/Event.kt:Event",
+        ),
+        (
+            "src/main/kotlin/app/Publisher.kt:Publisher.run",
+            "commons/src/main/kotlin/app/Event.kt:Event.send",
+        ),
+    }
+
+
 def test_should_report_a_call_site_by_its_callee_on_one_line() -> None:
     sites = _sites(
         {
