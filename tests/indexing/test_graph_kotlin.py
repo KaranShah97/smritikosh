@@ -1259,3 +1259,31 @@ def test_should_keep_the_declared_type_of_an_upper_case_property() -> None:
     )
 
     assert ("app/Parsers.kt:run", "app/Parsers.kt:Parser.parse") in edges
+
+
+def test_should_prefer_a_top_level_function_in_the_same_module() -> None:
+    helper = """
+    package app.testutils
+
+    fun randomId() = "1"
+    """
+    edges = _edges(
+        {
+            "gateway/src/test/kotlin/app/testutils/Helpers.kt": helper,
+            "service/src/test/kotlin/app/testutils/Helpers.kt": helper,
+            "gateway/src/test/kotlin/app/HandlerTest.kt": """
+            package app
+
+            import app.testutils.randomId
+
+            fun check() { randomId() }
+            """,
+        }
+    )
+
+    assert edges == {
+        (
+            "gateway/src/test/kotlin/app/HandlerTest.kt:check",
+            "gateway/src/test/kotlin/app/testutils/Helpers.kt:randomId",
+        )
+    }

@@ -94,6 +94,12 @@ def _in_tests(path: str) -> bool:
     return any(a == "src" and "test" in b.lower() for a, b in pairs)
 
 
+def _module(path: str) -> str:
+    """The build module a file is in: its path up to `src/`."""
+    parts = path.split("/")
+    return "/".join(parts[: parts.index("src")]) if "src" in parts else ""
+
+
 def _abstract(symbol: Symbol) -> bool:
     return "abstract" in symbol.facts.get("traits", [])
 
@@ -529,6 +535,9 @@ class _Index:
         )
         for package in packages:
             if matches := self.pkg_funcs.get((package, name)):
+                module = _module(path)
+                here = [m for m in matches if _module(self.symbols[m].path) == module]
+                matches = here or matches
                 if receiver:
                     on = [m for m in matches if self.extends.get(m) in receiver]
                     matches = on or matches
