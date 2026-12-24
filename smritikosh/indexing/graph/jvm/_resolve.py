@@ -531,7 +531,10 @@ class _Index:
         """The symbol id of the type `name` refers to from `path`, or None."""
         imported = self.imports.get((path, name))
         if imported is not None:
-            return self._named(f"{imported}.{name}", path)
+            if found := self._named(f"{imported}.{name}", path):
+                return found
+            outer = self._named(imported, path)  # `import app.Contract.Event`
+            return self._nested(outer, name) if outer else None
         for pkg in [self.package.get(path, ""), *self.wildcards.get(path, [])]:
             if found := self._named(f"{pkg}.{name}", path):
                 return found

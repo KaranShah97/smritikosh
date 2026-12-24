@@ -1109,3 +1109,30 @@ def test_should_report_each_call_site_except_library_calls() -> None:
         23,
         14,
     )
+
+
+def test_should_resolve_an_imported_nested_class() -> None:
+    edges = _edges(
+        {
+            "app/model/Card.java": """
+            package app.model;
+
+            public class Card {
+                public static class Limit { public void raise() {} }
+            }
+            """,
+            "app/Service.java": """
+            package app;
+
+            import app.model.Card.Limit;
+
+            class Service {
+                void run(Limit limit) { limit.raise(); }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/Service.java:Service.run", "app/model/Card.java:Card.Limit.raise")
+    }

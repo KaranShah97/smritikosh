@@ -1148,3 +1148,28 @@ def test_should_report_a_call_site_by_its_callee_on_one_line() -> None:
     assert [(s.name, s.line, s.column, s.status) for s in sites] == [
         ("repo.save", 9, 14, "resolved_internal"),
     ]
+
+
+def test_should_resolve_an_imported_nested_class() -> None:
+    edges = _edges(
+        {
+            "app/contract/Contract.kt": """
+            package app.contract
+
+            object Contract {
+                class Screen { fun show() {} }
+            }
+            """,
+            "app/ui/View.kt": """
+            package app.ui
+
+            import app.contract.Contract.Screen
+
+            fun run(screen: Screen) { screen.show() }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/ui/View.kt:run", "app/contract/Contract.kt:Contract.Screen.show")
+    }
