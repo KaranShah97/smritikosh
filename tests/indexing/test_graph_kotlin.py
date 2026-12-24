@@ -1368,3 +1368,42 @@ def test_should_resolve_an_import_by_its_alias() -> None:
         ("app/ui/View.kt:run", "app/data/Repo.kt:Repo.save"),
         ("app/ui/View.kt:run", "app/data/Repo.kt:store"),
     }
+
+
+def test_should_pick_among_extensions_imported_by_one_name() -> None:
+    edges = _edges(
+        {
+            "app/theme/Theme.kt": """
+            package app.theme
+
+            class Theme
+
+            fun Theme.model() {}
+            """,
+            "app/footer/Footer.kt": """
+            package app.footer
+
+            class Footer
+
+            fun Footer.model() {}
+            """,
+            "app/ui/View.kt": """
+            package app.ui
+
+            import app.footer.Footer
+            import app.footer.model
+            import app.theme.Theme
+            import app.theme.model
+
+            fun run(theme: Theme, footer: Footer) {
+                theme.model()
+                footer.model()
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/ui/View.kt:run", "app/theme/Theme.kt:model"),
+        ("app/ui/View.kt:run", "app/footer/Footer.kt:model"),
+    }

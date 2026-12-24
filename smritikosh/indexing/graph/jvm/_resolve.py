@@ -122,8 +122,9 @@ class _Index:
         self.in_file: dict[tuple[str, str], list[str]] = defaultdict(list)
         self.members: dict[tuple[str, str], list[str]] = defaultdict(list)
         self.package: dict[str, str] = {}
-        # By (path, name in the file): the module, and the name there.
-        self.imports: dict[tuple[str, str], tuple[str, str]] = {}
+        # By (path, name in the file): each module and the name there. Kotlin can
+        # import one name from several packages, as extensions on different types.
+        self.imports: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
         self.wildcards: dict[str, list[str]] = defaultdict(list)
         # Kotlin top-level functions by (package, name); they span files.
         self.pkg_funcs: dict[tuple[str, str], list[str]] = defaultdict(list)
@@ -134,7 +135,7 @@ class _Index:
             elif i.name == "*":
                 self.wildcards[i.path].append(i.module)
             elif i.name is not None:
-                self.imports[(i.path, i.alias or i.name)] = (i.module, i.name)
+                self.imports[(i.path, i.alias or i.name)].append((i.module, i.name))
         self.packages = set(self.package.values())
 
         # Classes by qualified name; separate modules can each define one.
@@ -278,7 +279,8 @@ class _Index:
     def _imported(self, path: str, name: str) -> tuple[str | None, str]:
         """The module `path` imports `name` from, and its name there, which
         differs under an alias: `import app.Repo as Storage`."""
-        return self.imports.get((path, name), (None, name))
+        found = self.imports.get((path, name))
+        return found[0] if found else (None, name)
 
     def _named(self, name: str, path: str) -> str | None:
         """The class with qualified `name`; when several modules define one, the
@@ -534,17 +536,13 @@ class _Index:
         """A Kotlin top-level function: imported by name, else same package or `.*`.
         With a receiver, only an extension: one on its types, else one on a type
         outside the code base."""
-        imported, name = self._imported(path, name)
-        packages = (
-            [imported]
-            if imported
-            else [self.package.get(path, ""), *self.wildcards.get(path, [])]
-        )
+        if imported := self.imports.get((path, name)):
+            groups = [[m for i in imported for m in self.pkg_funcs.get(i, [])]]
+        else:
+            packages = [self.package.get(path, ""), *self.wildcards.get(path, [])]
+            groups = [self.pkg_funcs.get((p, name), []) for p in packages]
         module = _module(path)
-        for package in packages:
-            matches = self.pkg_funcs.get((package, name), [])
-            here = [m for m in matches if _module(self.symbols[m].path) == module]
-            matches = here or matches
+        for matches in groups:
             if receiver:
                 on = [m for m in matches if self.extends.get(m) in receiver]
                 matches = on or [
@@ -552,6 +550,8 @@ class _Index:
                     for m in matches
                     if "receiver" in self.symbols[m].facts and m not in self.extends
                 ]
+            here = [m for m in matches if _module(self.symbols[m].path) == module]
+            matches = here or matches
             if matches:
                 return self._pick(matches, args)
         return []
