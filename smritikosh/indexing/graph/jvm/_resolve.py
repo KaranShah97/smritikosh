@@ -44,13 +44,46 @@ def resolve_calls(
     for call in calls:
         targets = index.target(call)
         tied = len(targets) > 1
+        found: list[Edge] = []
         for target in targets:
-            edges.append(Edge(call.scope, target, call.path, call.line, tied))
-            edges += [
+            found.append(Edge(call.scope, target, call.path, call.line, tied))
+            found += [
                 Edge(call.scope, impl, call.path, call.line, possible=True)
                 for impl in index.implementations(target)
             ]
+        edges += found
+        if sites is not None and (site := _site(index, call, targets, found)):
+            sites.append(site)
     return edges
+
+
+def _site(
+    index: _Index, call: Call, targets: list[str], edges: list[Edge]
+) -> CallSite | None:
+    """Label one occurrence. Calls into library code are not reported."""
+    if len(targets) > 1:
+        status, reason = "possible", "overloads tied on argument count"
+    elif targets:
+        status = "resolved_internal"
+        reason = "resolved symbol" if len(edges) == 1 else "implementations possible"
+    else:
+        status = index.origin(call)
+        if status == "external":
+            return None
+        reason = (
+            "no unique internal target"
+            if status == "unresolved_internal"
+            else "receiver or origin unknown"
+        )
+    return CallSite(
+        call.scope,
+        call.line,
+        call.column,
+        call.display or call.name,
+        status,
+        reason,
+        [e.dst for e in edges],
+    )
 
 
 def _abstract(symbol: Symbol) -> bool:
@@ -70,6 +103,7 @@ def _takes(symbol: Symbol, args: int) -> bool:
 class _Index:
     def __init__(self, symbols: list[Symbol], imports: list[Import]) -> None:
         self.symbols = {s.id: s for s in symbols}
+        self.names = {s.name for s in symbols}
         self.parent: dict[str, str | None] = {}
         self.in_file: dict[tuple[str, str], list[str]] = defaultdict(list)
         self.members: dict[tuple[str, str], list[str]] = defaultdict(list)
@@ -86,6 +120,7 @@ class _Index:
                 self.wildcards[i.path].append(i.module)
             elif i.name is not None:
                 self.imports[(i.path, i.name)] = i.module
+        self.packages = set(self.package.values())
 
         self.type_id: dict[str, str] = {}
         for s in symbols:
@@ -147,6 +182,77 @@ class _Index:
             if not _abstract(self.symbols[m])
             and _arity(self.symbols[m])[1] == _arity(method)[1]
         ]
+
+    def origin(self, call: Call) -> str:
+        """Why `call` has no target: "unresolved_internal" when the repo declares
+        the name where the call looks, "external" when only library code can
+        provide it, else "unknown"."""
+        if call.name not in self.names:
+            return "external"  # nothing in the repo is called that
+        owners = self._owners(call.scope)
+        if call.receiver is None:
+            around = [p for p in self._enclosing(call.scope) if p not in self.bases]
+            if (
+                any((p, call.name) in self.members for p in around)
+                or any(self._declares(o, call.name) for o in owners)
+                or (call.path, call.name) in self.in_file
+                or (
+                    call.path.endswith((".kt", ".kts"))
+                    and self._package_func(call.path, call.name, None)
+                )
+            ):
+                return "unresolved_internal"
+            return "external" if self._library(call.path, call.name) else "unknown"
+        if call.receiver == "super":
+            if not owners:
+                return "unknown"
+            order = (self._mro(owners[0]) or [owners[0]])[1:]
+            declared = any((c, call.name) in self.members for c in order)
+            return "unresolved_internal" if declared else "external"
+        owner = self._eval(call.path, call.scope, call.receiver)
+        if owner is None:
+            library = self._library_value(call.path, call.scope, call.receiver)
+            return "external" if library else "unknown"
+        if owner.startswith((_ITEMS, _VALUES)):
+            return "external"  # a library container such as List<Card>
+        # Otherwise from Object or Any, a library supertype, or a library extension.
+        return "unresolved_internal" if self._declares(owner, call.name) else "external"
+
+    def _enclosing(self, scope: str) -> list[str]:
+        found: list[str] = []
+        current = self.parent.get(scope)
+        while current is not None:
+            found.append(current)
+            current = self.parent.get(current)
+        return found
+
+    def _declares(self, owner: str, name: str) -> bool:
+        """Whether `owner` or a repo class it inherits from declares `name`."""
+        return any((cls, name) in self.members for cls in self._mro(owner) or [owner])
+
+    def _library_value(self, path: str, scope: str, chain: str, depth: int = 0) -> bool:
+        """Whether `chain` is a library type, or a field declared as one, so calls
+        on it reach only library code. A call's result could be anything."""
+        parts = split(chain)
+        name, args = segment(parts[0])
+        if len(parts) > 1 or args is not None or depth > 8:
+            return False
+        for owner in self._owners(scope):
+            for cls in self._mro(owner) or [owner]:
+                if declared := self.fields.get((cls, name)):
+                    path = self.symbols[cls].path
+                    return self._library_value(path, cls, declared, depth + 1)
+        return self._library(path, name.partition("<")[0])
+
+    def _library(self, path: str, name: str) -> bool:
+        """Whether `path` imports `name` from outside the repo."""
+        module = self.imports.get((path, name))
+        return (
+            module is not None
+            and module not in self.type_id
+            and f"{module}.{name}" not in self.type_id
+            and module not in self.packages
+        )
 
     def _supertype(self, path: str, name: str) -> str | None:
         if "." in name:

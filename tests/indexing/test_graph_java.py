@@ -1,5 +1,6 @@
 from tests.indexing._graph_helpers import graph_edges as _edges
 from tests.indexing._graph_helpers import graph_one as _graph
+from tests.indexing._graph_helpers import graph_sites as _sites
 
 
 def test_should_name_methods_after_their_class() -> None:
@@ -1018,3 +1019,57 @@ def test_should_type_a_cast_by_its_target() -> None:
     )
 
     assert edges == {("app/Service.java:Service.run", "app/Card.java:Card.close")}
+
+
+def test_should_report_each_call_site_except_library_calls() -> None:
+    sites = _sites(
+        {
+            "app/Service.java": """
+            package app;
+
+            import org.slf4j.Logger;
+            import static org.junit.Assert.assertTrue;
+
+            class Repo {
+                Repo find(int id) { return this; }
+                Repo find(String name) { return this; }
+                void save() {}
+                void go() {}
+                void info(String message) {}
+            }
+
+            interface Store { void put(); }
+
+            class Mem implements Store { public void put() {} }
+
+            class Service {
+                Logger log;
+
+                void run(Repo repo, Store store, Object key, Thing thing) {
+                    repo.save();
+                    repo.find(key);
+                    store.put();
+                    repo.find();
+                    repo.toString();
+                    log.info("x");
+                    assertTrue(true);
+                    thing.go();
+                }
+            }
+            """,
+        }
+    )
+
+    path = "app/Service.java"
+    assert [(s.name, s.status, s.targets) for s in sites] == [
+        ("repo.save", "resolved_internal", [f"{path}:Repo.save"]),
+        ("repo.find", "possible", [f"{path}:Repo.find", f"{path}:Repo.find@9"]),
+        ("store.put", "resolved_internal", [f"{path}:Store.put", f"{path}:Mem.put"]),
+        ("repo.find", "unresolved_internal", []),
+        ("thing.go", "unknown", []),
+    ]
+    assert (sites[0].caller, sites[0].line, sites[0].column) == (
+        f"{path}:Service.run",
+        23,
+        14,
+    )

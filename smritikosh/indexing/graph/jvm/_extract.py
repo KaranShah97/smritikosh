@@ -14,6 +14,7 @@ Facts this graph writes on symbols, besides the shared ``returns`` and ``traits`
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from tree_sitter import Node, QueryCursor
@@ -115,6 +116,8 @@ def extract_file(parsed: ParsedFile, captures: list[Capture]) -> FileGraph:
             if receiver is None:
                 continue
         name = match["name"][0]
+        # The callee as written, up to the name: `repo.save`, `new Repo`, `repo::save`.
+        callee = node.text[: name.end_byte - node.start_byte].decode()
         calls.append(
             Call(
                 path=parsed.path,
@@ -122,6 +125,8 @@ def extract_file(parsed: ParsedFile, captures: list[Capture]) -> FileGraph:
                 receiver=receiver,
                 name=text["name"],
                 line=name.start_point[0] + 1,
+                column=name.start_point[1] + 1,
+                display=re.sub(r"\s*\n\s*", "", callee),
                 args=None if node.type in _REFERENCES else arg_count(node),
             )
         )

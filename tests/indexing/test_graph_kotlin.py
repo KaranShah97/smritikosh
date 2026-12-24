@@ -1,5 +1,6 @@
 from tests.indexing._graph_helpers import graph_edges as _edges
 from tests.indexing._graph_helpers import graph_one as _graph
+from tests.indexing._graph_helpers import graph_sites as _sites
 
 
 def test_should_treat_an_object_as_a_class() -> None:
@@ -1053,3 +1054,27 @@ def test_should_see_through_verify_and_spyk_to_the_mock() -> None:
         ("app/RepoTest.kt:RepoTest.saves", "app/Repo.kt:Repo.save"),
         ("app/RepoTest.kt:RepoTest.saves", "app/Repo.kt:Repo.drop"),
     }
+
+
+def test_should_report_a_call_site_by_its_callee_on_one_line() -> None:
+    sites = _sites(
+        {
+            "app/Service.kt": """
+            package app
+
+            class Repo { fun save() {} }
+
+            class Service(private val repo: Repo) {
+                fun run() {
+                    repo
+                        .save()
+                    repo.let { it }
+                }
+            }
+            """,
+        }
+    )
+
+    assert [(s.name, s.line, s.column, s.status) for s in sites] == [
+        ("repo.save", 9, 14, "resolved_internal"),
+    ]

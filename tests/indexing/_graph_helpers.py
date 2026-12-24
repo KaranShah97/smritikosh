@@ -9,7 +9,7 @@ from tree_sitter_language_pack import get_language
 
 from smritikosh.indexing.extractor import extract_file
 from smritikosh.indexing.graph import graph_file, resolve
-from smritikosh.models import ParsedFile
+from smritikosh.models import CallSite, ParsedFile
 
 _LANGUAGE_BY_EXT = {
     ".py": "python",
@@ -39,11 +39,22 @@ def graph_edges(
     files: dict[str, str], *, possible: bool = False
 ) -> set[tuple[str, str]]:
     """Confirmed edges, or with `possible` only the possible ones."""
+    edges = resolve(set(files), *_graph_all(files))
+    return {(e.src, e.dst) for e in edges if e.possible == possible}
+
+
+def graph_sites(files: dict[str, str]) -> list[CallSite]:
+    """The call-site report, in source order."""
+    sites: list[CallSite] = []
+    resolve(set(files), *_graph_all(files), sites=sites)
+    return sorted(sites, key=lambda s: (s.caller, s.line, s.column))
+
+
+def _graph_all(files: dict[str, str]):
     symbols, calls, imports = [], [], []
     for path, source in files.items():
         s, c, i = graph_one(path, source)
         symbols += s
         calls += c
         imports += i
-    edges = resolve(set(files), symbols, calls, imports)
-    return {(e.src, e.dst) for e in edges if e.possible == possible}
+    return symbols, calls, imports
