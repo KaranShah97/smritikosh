@@ -1056,6 +1056,43 @@ def test_should_see_through_verify_and_spyk_to_the_mock() -> None:
     }
 
 
+def test_should_prefer_the_class_in_the_callers_module_when_modules_share_a_name():
+    utils = "src/test/kotlin/app/test/TestUtils.kt"
+    edges = _edges(
+        {
+            f"a/{utils}": """
+            package app.test
+
+            object TestUtils { fun load() {} }
+            """,
+            f"b/{utils}": """
+            package app.test
+
+            object TestUtils { fun parse() {} }
+            """,
+            "a/src/test/kotlin/app/ATest.kt": """
+            package app
+
+            import app.test.TestUtils
+
+            class ATest { fun run() { TestUtils.load() } }
+            """,
+            "b/src/test/kotlin/app/BTest.kt": """
+            package app
+
+            import app.test.TestUtils
+
+            class BTest { fun run() { TestUtils.parse() } }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("a/src/test/kotlin/app/ATest.kt:ATest.run", f"a/{utils}:TestUtils.load"),
+        ("b/src/test/kotlin/app/BTest.kt:BTest.run", f"b/{utils}:TestUtils.parse"),
+    }
+
+
 def test_should_report_a_call_site_by_its_callee_on_one_line() -> None:
     sites = _sites(
         {

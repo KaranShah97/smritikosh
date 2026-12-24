@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections import defaultdict
 
 from smritikosh.indexing.graph._shared import one
@@ -122,13 +123,16 @@ class _Index:
                 self.imports[(i.path, i.name)] = i.module
         self.packages = set(self.package.values())
 
-        self.type_id: dict[str, str] = {}
+        # Classes by qualified name; separate modules can each define one.
+        self.type_ids: dict[str, list[str]] = defaultdict(list)
         for s in symbols:
             self.parent[s.id] = s.parent
             if s.parent is None:
                 self.in_file[(s.path, s.name)].append(s.id)
                 if s.kind == "class":
-                    self.type_id[f"{self.package.get(s.path, '')}.{s.name}"] = s.id
+                    self.type_ids[f"{self.package.get(s.path, '')}.{s.name}"].append(
+                        s.id
+                    )
                 elif s.kind == "function" and s.path.endswith((".kt", ".kts")):
                     self.pkg_funcs[(self.package.get(s.path, ""), s.name)].append(s.id)
             else:
@@ -249,14 +253,27 @@ class _Index:
         module = self.imports.get((path, name))
         return (
             module is not None
-            and module not in self.type_id
-            and f"{module}.{name}" not in self.type_id
+            and module not in self.type_ids
+            and f"{module}.{name}" not in self.type_ids
             and module not in self.packages
+        )
+
+    def _named(self, name: str, path: str) -> str | None:
+        """The class with qualified `name`; when several modules define one, the
+        one sharing the most directories with `path`, then the first by path."""
+        parts = path.split("/")
+        return min(
+            self.type_ids.get(name, []),
+            key=lambda i: (
+                -len(os.path.commonprefix([self.symbols[i].path.split("/"), parts])),
+                self.symbols[i].path,
+            ),
+            default=None,
         )
 
     def _supertype(self, path: str, name: str) -> str | None:
         if "." in name:
-            return self.type_id.get(name)
+            return self._named(name, path)
         return self._type(path, name)
 
     def _mro(self, owner: str) -> list[str] | None:
@@ -321,7 +338,7 @@ class _Index:
             return self._method(owners[0], call.name, call.args, skip_owner=True)
         owner = self._eval(call.path, call.scope, call.receiver)
         if owner is None:  # perhaps a constructor named in full: `com.app.Visa(1)`
-            cls = self.type_id.get(f"{call.receiver}.{call.name}")
+            cls = self._named(f"{call.receiver}.{call.name}", call.path)
             return [self._construct(cls, call.args)] if cls else []
         return self._call_on(owner, call.path, call.scope, call.name, call.args)
 
@@ -363,8 +380,8 @@ class _Index:
         if constructed is not None:
             return [self._construct(constructed, args)]
         prefix = self.imports.get((path, name))
-        if prefix is not None and prefix in self.type_id:
-            return self._pick(self.members.get((self.type_id[prefix], name), []), args)
+        if prefix is not None and (cls := self._named(prefix, path)):
+            return self._pick(self.members.get((cls, name), []), args)
         return []
 
     def _construct(self, cls: str, args: int | None) -> str:
@@ -372,12 +389,14 @@ class _Index:
         constructors = self.members.get((cls, self.symbols[cls].name), [])
         return one(self._pick(constructors, args)) or cls
 
-    def _qualified(self, segments: list[str]) -> tuple[str | None, list[str]]:
+    def _qualified(
+        self, path: str, segments: list[str]
+    ) -> tuple[str | None, list[str]]:
         """A class named in full at the start of a chain, as in
         `com.app.Visa.make(0)` or `com.app.Visa(1)`, and the segments after it."""
         for n in range(len(segments), 1, -1):
             name = segment(segments[n - 1])[0]
-            cls = self.type_id.get(".".join([*segments[: n - 1], name]))
+            cls = self._named(".".join([*segments[: n - 1], name]), path)
             if cls is not None:
                 return cls, segments[n:]
         return None, segments
@@ -422,7 +441,7 @@ class _Index:
                 prefix = _VALUES if base.endswith("Map") else _ITEMS
                 owner = item and prefix + item
         if owner is None and rest:
-            owner, rest = self._qualified([head, *rest])
+            owner, rest = self._qualified(path, [head, *rest])
         for part in rest:
             if owner is None:
                 return None
@@ -500,12 +519,9 @@ class _Index:
         """The symbol id of the type `name` refers to from `path`, or None."""
         imported = self.imports.get((path, name))
         if imported is not None:
-            return self.type_id.get(f"{imported}.{name}")
-        same_package = f"{self.package.get(path, '')}.{name}"
-        if same_package in self.type_id:
-            return self.type_id[same_package]
-        for pkg in self.wildcards.get(path, []):
-            if f"{pkg}.{name}" in self.type_id:
-                return self.type_id[f"{pkg}.{name}"]
+            return self._named(f"{imported}.{name}", path)
+        for pkg in [self.package.get(path, ""), *self.wildcards.get(path, [])]:
+            if found := self._named(f"{pkg}.{name}", path):
+                return found
         local = self.in_file.get((path, name))
         return local[0] if local and len(local) == 1 else None
