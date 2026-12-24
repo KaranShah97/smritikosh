@@ -1513,3 +1513,69 @@ def test_should_resolve_an_extension_on_a_companion() -> None:
     )
 
     assert ("app/Fixtures.kt:run", "app/Fixtures.kt:sample") in edges
+
+
+def test_should_pick_an_extension_by_receiver_before_preferring_the_module() -> None:
+    edges = _edges(
+        {
+            "a/src/main/kotlin/app/Foo.kt": """
+            package app
+
+            class Foo
+            fun Foo.toDto() {}
+            """,
+            "b/src/main/kotlin/app/Bar.kt": """
+            package app
+
+            class Bar
+            fun Bar.toDto() {}
+            """,
+            "b/src/main/kotlin/app/Service.kt": """
+            package app
+
+            class Service(private val foo: Foo) {
+                fun run() { foo.toDto() }
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        (
+            "b/src/main/kotlin/app/Service.kt:Service.run",
+            "a/src/main/kotlin/app/Foo.kt:toDto",
+        )
+    }
+
+
+def test_should_keep_tied_member_overloads_over_an_extension() -> None:
+    files = {
+        "app/Processor.kt": """
+        package app
+
+        class Credit
+        class Debit
+
+        class Processor {
+            fun process(txn: Credit) {}
+            fun process(txn: Debit) {}
+        }
+
+        fun Processor.process(txn: Any) {}
+        """,
+        "app/Service.kt": """
+        package app
+
+        class Service(private val processor: Processor) {
+            fun run(txn: Credit) {
+                processor.process(txn)
+            }
+        }
+        """,
+    }
+
+    assert _edges(files) == set()
+    assert _edges(files, possible=True) == {
+        ("app/Service.kt:Service.run", "app/Processor.kt:Processor.process"),
+        ("app/Service.kt:Service.run", "app/Processor.kt:Processor.process@9"),
+    }
