@@ -62,6 +62,15 @@ def extract_file(parsed: ParsedFile, captures: list[Capture]) -> FileGraph:
         if symbol.id in anonymous:
             symbol.parent = innermost(outer, start, end)
     by_id = {s.id: s for s in symbols}
+    for capture in captures:
+        node = capture.node
+        if node.type in ("enum_entry", "enum_constant"):
+            enum = innermost(spans, node.start_byte, node.end_byte)
+            if enum is not None:
+                qualname = enum.partition(":")[2]
+                by_id[enum].facts.setdefault("fields", []).append(
+                    f"{capture.name}:{qualname}"
+                )
     imports: list[Import] = []
     local_types: dict[tuple[str | None, str], str | None] = {}
     calls: list[Call] = []

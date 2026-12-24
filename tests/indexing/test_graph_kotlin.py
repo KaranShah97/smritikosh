@@ -1215,3 +1215,47 @@ def test_should_read_an_import_followed_by_a_comment() -> None:
         ("app.repo", "Repo"),
         ("app.repo", "save"),
     ]
+
+
+def test_should_type_an_enum_constant_by_its_enum() -> None:
+    edges = _edges(
+        {
+            "app/Status.kt": """
+            package app
+
+            enum class Status { ACTIVE, RETIRED }
+
+            fun Status.label(): String = name
+            """,
+            "app/ui/View.kt": """
+            package app.ui
+
+            import app.Status
+            import app.label
+
+            fun run() { Status.RETIRED.label() }
+            """,
+        }
+    )
+
+    assert edges == {("app/ui/View.kt:run", "app/Status.kt:label")}
+
+
+def test_should_keep_the_declared_type_of_an_upper_case_property() -> None:
+    edges = _edges(
+        {
+            "app/Parsers.kt": """
+            package app
+
+            class Parser { fun parse() {} }
+
+            object Parsers {
+                val DATE: Parser = Parser()
+            }
+
+            fun run() { Parsers.DATE.parse() }
+            """,
+        }
+    )
+
+    assert ("app/Parsers.kt:run", "app/Parsers.kt:Parser.parse") in edges

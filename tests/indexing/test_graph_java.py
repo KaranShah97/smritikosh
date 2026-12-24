@@ -1136,3 +1136,28 @@ def test_should_resolve_an_imported_nested_class() -> None:
     assert edges == {
         ("app/Service.java:Service.run", "app/model/Card.java:Card.Limit.raise")
     }
+
+
+def test_should_type_an_enum_constant_by_its_enum() -> None:
+    edges = _edges(
+        {
+            "app/Status.java": """
+            package app;
+
+            enum Status {
+                ACTIVE, RETIRED;
+
+                String code() { return name(); }
+            }
+            """,
+            "app/View.java": """
+            package app;
+
+            class View {
+                void run() { Status.RETIRED.code(); }
+            }
+            """,
+        }
+    )
+
+    assert edges == {("app/View.java:View.run", "app/Status.java:Status.code")}
