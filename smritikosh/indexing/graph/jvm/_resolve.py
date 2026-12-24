@@ -298,9 +298,16 @@ class _Index:
         )
 
     def _supertype(self, path: str, name: str) -> str | None:
-        if "." in name:
-            return self._named(name, path)
-        return self._type(path, name)
+        """A type as written: `Repo`, `com.app.Repo`, or `Result.Status`."""
+        if "." not in name:
+            return self._type(path, name)
+        if found := self._named(name, path):
+            return found
+        outer, *inner = name.split(".")
+        cls = self._type(path, outer)
+        for part in inner:
+            cls = cls and self._nested(cls, part)
+        return cls
 
     def _mro(self, owner: str) -> list[str] | None:
         """C3 lookup order, or None on a cycle or an inconsistent hierarchy."""

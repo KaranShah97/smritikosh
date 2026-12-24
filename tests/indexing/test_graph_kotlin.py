@@ -1415,3 +1415,28 @@ def test_should_pick_among_extensions_imported_by_one_name() -> None:
         ("app/ui/View.kt:run", "app/theme/Theme.kt:model"),
         ("app/ui/View.kt:run", "app/footer/Footer.kt:model"),
     }
+
+
+def test_should_resolve_an_extension_on_a_nested_class() -> None:
+    edges = _edges(
+        {
+            "app/Result.kt": """
+            package app
+
+            class Result {
+                enum class Status { OK, FAILED }
+            }
+            """,
+            "app/ui/View.kt": """
+            package app.ui
+
+            import app.Result
+
+            fun Result.Status.label() = name
+
+            fun show(status: Result.Status) { status.label() }
+            """,
+        }
+    )
+
+    assert edges == {("app/ui/View.kt:show", "app/ui/View.kt:label")}
