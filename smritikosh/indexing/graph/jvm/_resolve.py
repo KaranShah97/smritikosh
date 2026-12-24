@@ -447,7 +447,11 @@ class _Index:
                 owner = self._returns(hit, depth)
         else:
             base, _, element = name.partition("<")
-            owner = self._field(owners, name, depth) or self._type(path, base)
+            owner = (
+                self._field(owners, name, depth)
+                or self._inner(owners, base)
+                or self._type(path, base)
+            )
             if owner is None and element:  # e.g. Optional<Card>
                 item = self._eval(path, scope, element[:-1], depth + 1)
                 prefix = _VALUES if base.endswith("Map") else _ITEMS
@@ -488,6 +492,10 @@ class _Index:
                         return None
                     return self._eval(self.symbols[cls].path, cls, declared, depth + 1)
         return None
+
+    def _inner(self, owners: list[str], name: str) -> str | None:
+        """A class nested in one of `owners`, as `Builder` inside `Config`."""
+        return next((c for o in owners if (c := self._nested(o, name))), None)
 
     def _nested(self, owner: str, name: str) -> str | None:
         nested = self.members.get((owner, name), [])

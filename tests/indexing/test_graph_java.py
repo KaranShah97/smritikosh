@@ -1161,3 +1161,35 @@ def test_should_type_an_enum_constant_by_its_enum() -> None:
     )
 
     assert edges == {("app/View.java:View.run", "app/Status.java:Status.code")}
+
+
+def test_should_follow_a_builder_nested_in_its_class() -> None:
+    edges = _edges(
+        {
+            "app/Config.java": """
+            package app;
+
+            class Config {
+                static Builder builder() { return new Builder(); }
+
+                static class Builder {
+                    Builder enabled(boolean on) { return this; }
+                    Config build() { return new Config(); }
+                }
+            }
+            """,
+            "app/View.java": """
+            package app;
+
+            class View {
+                void run() { Config.builder().enabled(true).build(); }
+            }
+            """,
+        }
+    )
+
+    assert {dst for src, dst in edges if src == "app/View.java:View.run"} == {
+        "app/Config.java:Config.builder",
+        "app/Config.java:Config.Builder.enabled",
+        "app/Config.java:Config.Builder.build",
+    }
