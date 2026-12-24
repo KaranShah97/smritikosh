@@ -526,21 +526,27 @@ class _Index:
         self, path: str, name: str, args: int | None, receiver: list[str] | None = None
     ) -> list[str]:
         """A Kotlin top-level function: imported by name, else same package or `.*`.
-        With a receiver, extensions on its types come first."""
+        With a receiver, only an extension: one on its types, else one on a type
+        outside the code base."""
         imported = self.imports.get((path, name))
         packages = (
             [imported]
             if imported
             else [self.package.get(path, ""), *self.wildcards.get(path, [])]
         )
+        module = _module(path)
         for package in packages:
-            if matches := self.pkg_funcs.get((package, name)):
-                module = _module(path)
-                here = [m for m in matches if _module(self.symbols[m].path) == module]
-                matches = here or matches
-                if receiver:
-                    on = [m for m in matches if self.extends.get(m) in receiver]
-                    matches = on or matches
+            matches = self.pkg_funcs.get((package, name), [])
+            here = [m for m in matches if _module(self.symbols[m].path) == module]
+            matches = here or matches
+            if receiver:
+                on = [m for m in matches if self.extends.get(m) in receiver]
+                matches = on or [
+                    m
+                    for m in matches
+                    if "receiver" in self.symbols[m].facts and m not in self.extends
+                ]
+            if matches:
                 return self._pick(matches, args)
         return []
 

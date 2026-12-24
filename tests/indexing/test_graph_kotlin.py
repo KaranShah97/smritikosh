@@ -1313,3 +1313,28 @@ def test_should_keep_tied_member_overloads_over_a_top_level_function() -> None:
         ("app/Processor.kt:run", "app/Processor.kt:Processor.process"),
         ("app/Processor.kt:run", "app/Processor.kt:Processor.process@9"),
     }
+
+
+def test_should_not_call_a_plain_top_level_function_on_a_receiver() -> None:
+    edges = _edges(
+        {
+            "app/Repo.kt": """
+            package app
+
+            class Repo
+            class Other
+
+            fun save() {}
+            fun Other.load() {}
+            fun <T> T.dump() {}
+
+            fun run(repo: Repo) {
+                repo.save()
+                repo.load()
+                repo.dump()
+            }
+            """,
+        }
+    )
+
+    assert edges == {("app/Repo.kt:run", "app/Repo.kt:dump")}
