@@ -122,7 +122,8 @@ class _Index:
         self.in_file: dict[tuple[str, str], list[str]] = defaultdict(list)
         self.members: dict[tuple[str, str], list[str]] = defaultdict(list)
         self.package: dict[str, str] = {}
-        self.imports: dict[tuple[str, str], str] = {}
+        # By (path, name in the file): the module, and the name there.
+        self.imports: dict[tuple[str, str], tuple[str, str]] = {}
         self.wildcards: dict[str, list[str]] = defaultdict(list)
         # Kotlin top-level functions by (package, name); they span files.
         self.pkg_funcs: dict[tuple[str, str], list[str]] = defaultdict(list)
@@ -133,7 +134,7 @@ class _Index:
             elif i.name == "*":
                 self.wildcards[i.path].append(i.module)
             elif i.name is not None:
-                self.imports[(i.path, i.name)] = i.module
+                self.imports[(i.path, i.alias or i.name)] = (i.module, i.name)
         self.packages = set(self.package.values())
 
         # Classes by qualified name; separate modules can each define one.
@@ -266,13 +267,18 @@ class _Index:
 
     def _library(self, path: str, name: str) -> bool:
         """Whether `path` imports `name` from outside the repo."""
-        module = self.imports.get((path, name))
+        module, name = self._imported(path, name)
         return (
             module is not None
             and module not in self.type_ids
             and f"{module}.{name}" not in self.type_ids
             and module not in self.packages
         )
+
+    def _imported(self, path: str, name: str) -> tuple[str | None, str]:
+        """The module `path` imports `name` from, and its name there, which
+        differs under an alias: `import app.Repo as Storage`."""
+        return self.imports.get((path, name), (None, name))
 
     def _named(self, name: str, path: str) -> str | None:
         """The class with qualified `name`; when several modules define one, the
@@ -397,9 +403,9 @@ class _Index:
         constructed = self._type(path, name)
         if constructed is not None:
             return [self._construct(constructed, args)]
-        prefix = self.imports.get((path, name))
+        prefix, member = self._imported(path, name)
         if prefix is not None and (cls := self._named(prefix, path)):
-            return self._pick(self.members.get((cls, name), []), args)
+            return self._pick(self.members.get((cls, member), []), args)
         return []
 
     def _construct(self, cls: str, args: int | None) -> str:
@@ -528,7 +534,7 @@ class _Index:
         """A Kotlin top-level function: imported by name, else same package or `.*`.
         With a receiver, only an extension: one on its types, else one on a type
         outside the code base."""
-        imported = self.imports.get((path, name))
+        imported, name = self._imported(path, name)
         packages = (
             [imported]
             if imported
@@ -552,7 +558,7 @@ class _Index:
 
     def _type(self, path: str, name: str) -> str | None:
         """The symbol id of the type `name` refers to from `path`, or None."""
-        imported = self.imports.get((path, name))
+        imported, name = self._imported(path, name)
         if imported is not None:
             if found := self._named(f"{imported}.{name}", path):
                 return found

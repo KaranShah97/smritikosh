@@ -1338,3 +1338,33 @@ def test_should_not_call_a_plain_top_level_function_on_a_receiver() -> None:
     )
 
     assert edges == {("app/Repo.kt:run", "app/Repo.kt:dump")}
+
+
+def test_should_resolve_an_import_by_its_alias() -> None:
+    edges = _edges(
+        {
+            "app/data/Repo.kt": """
+            package app.data
+
+            class Repo { fun save() {} }
+
+            fun store() {}
+            """,
+            "app/ui/View.kt": """
+            package app.ui
+
+            import app.data.Repo as Storage
+            import app.data.store as keep
+
+            fun run(storage: Storage) {
+                storage.save()
+                keep()
+            }
+            """,
+        }
+    )
+
+    assert edges == {
+        ("app/ui/View.kt:run", "app/data/Repo.kt:Repo.save"),
+        ("app/ui/View.kt:run", "app/data/Repo.kt:store"),
+    }
